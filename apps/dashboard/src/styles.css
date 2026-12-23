@@ -24,6 +24,8 @@ a { color: inherit; text-decoration: none; }
 .brand-accent { color: var(--accent); }
 .environment { display: inline-flex; gap: 9px; align-items: center; padding: 8px 12px; color: #c1c5d3; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #f0b45d; box-shadow: 0 0 12px #f0b45d66; }
+.connected .status-dot { background: #71d7b1; box-shadow: 0 0 12px #71d7b166; }
+.disconnected .status-dot { background: #f08787; box-shadow: 0 0 12px #f0878766; }
 .intro { padding: 58px 0 30px; }
 .eyebrow { margin: 0 0 12px; color: var(--accent); font-size: 10px; font-weight: 700; letter-spacing: 1.7px; }
 h1, h2, h3, p { margin-top: 0; }
@@ -47,6 +49,40 @@ h3 { margin-bottom: 7px; font-size: 14px; }
 .empty-state p { max-width: 390px; margin-bottom: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .footer { padding: 25px 0 35px; color: #656b7d; font-size: 11px; text-align: center; }
 
+.api-health { margin: 12px 0 0; color: #b7bdd0; font-size: 12px; }
+.safety-note { margin-bottom: 18px; padding: 13px 16px; color: #e4cda2; border: 1px solid #e5ba6b42; border-radius: 10px; background: #e5ba6b0c; font-size: 12px; line-height: 1.6; }
+.alert { padding: 13px 16px; border-radius: 10px; font-size: 13px; overflow-wrap: anywhere; }
+.alert.error { color: #ffb9b9; border: 1px solid #e871714d; background: #e8717112; }
+.alert.success { color: #9de5c8; border: 1px solid #71d7b14d; background: #71d7b112; }
+.workspace-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.activity-heading { gap: 12px; }
+.muted { margin: 14px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.agent-list, .run-list, .event-list { margin: 16px 0 0; padding: 0; list-style: none; }
+.agent-list li, .event-list li { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.agent-list span, .event-list span, .event-list time { color: var(--muted); overflow-wrap: anywhere; }
+.form-stack { display: grid; gap: 14px; margin-top: 20px; }
+.form-stack h3 { margin: 0; }
+label { display: grid; gap: 7px; color: #c9cddd; font-size: 12px; font-weight: 600; }
+.optional { color: var(--muted); font-weight: 400; }
+input, textarea, select, button { font: inherit; }
+input, textarea, select { width: 100%; padding: 10px 12px; color: #eef0f6; border: 1px solid #343b50; border-radius: 8px; background: #111521; font-size: 13px; }
+textarea { resize: vertical; }
+input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid #b2a7ff; outline-offset: 2px; }
+button { justify-self: start; padding: 10px 15px; color: #151122; border: 1px solid transparent; border-radius: 8px; background: #a99bff; font-size: 12px; font-weight: 700; cursor: pointer; }
+button:hover:not(:disabled) { background: #c2b9ff; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+button.secondary { color: #ddd7ff; border-color: #9c8cff52; background: #9c8cff12; }
+button.secondary:hover:not(:disabled) { background: #9c8cff30; }
+button.danger { color: #ffb6b6; border-color: #ee88884d; }
+.run-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 12px; overflow-wrap: anywhere; }
+.run-row .muted { margin-top: 5px; }
+.run-status { color: #d3ccff; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.event-list { max-height: 480px; overflow-y: auto; }
+.event-list li div { display: grid; gap: 5px; min-width: 0; }
+.event-list time { white-space: nowrap; }
+.empty-state { min-height: 100px; color: var(--muted); font-size: 12px; }
+
 @media (max-width: 680px) {
   .dashboard-shell { width: min(100% - 32px, 520px); }
   .intro { padding-top: 42px; }
@@ -54,4 +90,8 @@ h3 { margin-bottom: 7px; font-size: 14px; }
   .metric-card { min-height: 120px; }
   .metric-label { margin-bottom: 12px; }
   .activity-card { padding: 19px; }
+  .workspace-grid { grid-template-columns: 1fr; gap: 0; }
+  .topbar { height: auto; min-height: 76px; gap: 12px; }
+  .environment { max-width: 220px; line-height: 1.4; }
+  .run-row, .event-list li { align-items: flex-start; flex-direction: column; }
 }

@@ -1,13 +1,188 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
-describe('dashboard shell', () => {
-  it('shows the monitoring overview and an explicit disconnected state', () => {
-    render(<App />)
+type EventData = { id: string; runId: string; agentId: string; type: string; timestamp: string }
+const agent = { id: 'agent-1', name: 'Analyste', model: 'model-test' }
+const makeEvent = (id: string, type: string, runId = 'run-1'): EventData => ({
+  id, runId, agentId: agent.id, type, timestamp: '2026-12-22T10:00:00.000Z',
+})
+const json = (body: unknown, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body })
 
-    expect(screen.getByRole('heading', { name: 'Vue d’ensemble' })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Activité récente' })).toBeTruthy()
-    expect(screen.getAllByText('Données non connectées')).toHaveLength(2)
+class MockEventSource {
+  static instances: MockEventSource[] = []
+  onopen: (() => void) | null = null
+  onerror: (() => void) | null = null
+  listeners: Record<string, (event: MessageEvent<string>) => void> = {}
+  close = vi.fn()
+  constructor(public url: string) { MockEventSource.instances.push(this) }
+  addEventListener(type: string, listener: (event: MessageEvent<string>) => void) { this.listeners[type] = listener }
+  open() { this.onopen?.() }
+  disconnect() { this.onerror?.() }
+  emit(event: EventData | string) { this.listeners.runtime?.({ data: typeof event === 'string' ? event : JSON.stringify(event) } as MessageEvent<string>) }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+const fetchMock = vi.fn()
+function source() { return MockEventSource.instances.at(-1)! }
+
+beforeEach(() => {
+  MockEventSource.instances = []
+  fetchMock.mockReset()
+  fetchMock.mockImplementation((path: string) => {
+    if (path === '/api/health') return Promise.resolve(json({ status: 'ok', provider: 'openai' }))
+    if (path === '/api/agents') return Promise.resolve(json([agent]))
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('EventSource', MockEventSource)
+})
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+describe('dashboard connecté', () => {
+  it('initialise les données réelles et ferme le flux au démontage', async () => {
+    const { unmount } = render(<App />)
+    expect(screen.getByText('Connexion au flux…')).toBeInTheDocument()
+    expect(source().url).toBe('/api/events/stream')
+    expect(await screen.findByText('API disponible')).toBeInTheDocument()
+    expect(await screen.findByRole('option', { name: 'Analyste' })).toBeInTheDocument()
+    expect(screen.getByText('model-test')).toBeInTheDocument()
+    expect(screen.getByText('Aucun événement reçu.')).toBeInTheDocument()
+    expect(screen.getByText(/sans authentification/)).toBeInTheDocument()
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/health', '/api/agents'])
+    act(() => source().open())
+    expect(screen.getByText('Flux connecté')).toBeInTheDocument()
+    const stream = source()
+    unmount()
+    expect(stream.close).toHaveBeenCalledOnce()
+  })
+
+  it('signale les échecs sans inventer une liste vide ni afficher une erreur potentiellement secrète', async () => {
+    fetchMock.mockImplementation((path: string) => path === '/api/health'
+      ? Promise.reject(new Error('secret-provider-key'))
+      : Promise.resolve(json({ error: 'secret-provider-key' }, 503)))
+    render(<App />)
+    expect(await screen.findByText(/API indisponible/)).toHaveTextContent('réseau ou réponse invalide')
+    expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 503')
+    expect(await screen.findByText('Liste des agents indisponible.')).toBeInTheDocument()
+    expect(screen.queryByText('Aucun agent chargé.')).not.toBeInTheDocument()
+    expect(screen.queryByText(/secret-provider-key/)).not.toBeInTheDocument()
+  })
+
+  it('reconnecte via le même EventSource, déduplique le replay et ignore les événements invalides', async () => {
+    render(<App />)
+    await screen.findByRole('option', { name: 'Analyste' })
+    act(() => { source().open(); source().emit(makeEvent('1', 'run.started')); source().emit(makeEvent('2', 'run.paused')) })
+    expect(screen.getByText('En pause')).toBeInTheDocument()
+    expect(screen.getByText('2 / 300')).toBeInTheDocument()
+    act(() => source().disconnect())
+    expect(screen.getByText(/Flux déconnecté/)).toBeInTheDocument()
+    expect(source().close).not.toHaveBeenCalled()
+    act(() => { source().open(); source().emit(makeEvent('1', 'run.started')); source().emit(makeEvent('2', 'run.paused')); source().emit('not json') })
+    expect(MockEventSource.instances).toHaveLength(1)
+    expect(screen.getByText('Flux connecté')).toBeInTheDocument()
+    expect(screen.getByText('En pause')).toBeInTheDocument()
+    expect(screen.getByText('2 / 300')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('événement invalide')
+    expect(screen.getAllByText('Exécution démarrée')).toHaveLength(1)
+  })
+
+  it('borne l’historique et recalcule les exécutions et états à partir des événements conservés', async () => {
+    render(<App />)
+    await screen.findByRole('option', { name: 'Analyste' })
+    act(() => {
+      source().emit(makeEvent('start-old', 'run.started', 'old-run'))
+      source().emit(makeEvent('start', 'run.started'))
+      for (let i = 0; i < 299; i++) source().emit(makeEvent(`other-${i}`, 'model.requested'))
+    })
+    expect(screen.getByText('300 / 300')).toBeInTheDocument()
+    expect(screen.queryByText('Exécution old-run')).not.toBeInTheDocument()
+    expect(screen.getByText('En cours')).toBeInTheDocument()
+    act(() => source().emit(makeEvent('one-more', 'model.completed')))
+    expect(screen.getByText('Inconnu')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument()
+  })
+
+  it('crée un agent et lance une exécution sans écraser un événement antérieur à la réponse', async () => {
+    const runResponse = deferred<ReturnType<typeof json>>()
+    fetchMock.mockImplementation((path: string, init?: RequestInit) => {
+      if (path === '/api/health') return Promise.resolve(json({ status: 'ok' }))
+      if (path === '/api/agents' && init?.method === 'POST') return Promise.resolve(json({ id: 'agent-2', name: 'Expert', model: 'custom' }, 201))
+      if (path === '/api/agents') return Promise.resolve(json([agent]))
+      if (path === '/api/runs') return runResponse.promise
+      throw new Error('Unexpected request')
+    })
+    render(<App />)
+    await screen.findByRole('option', { name: 'Analyste' })
+    fireEvent.change(screen.getByLabelText('Nom'), { target: { value: ' Expert ' } })
+    fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: ' Aider ' } })
+    fireEvent.change(screen.getByLabelText(/Modèle/), { target: { value: 'custom' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Créer l’agent' }))
+    expect(await screen.findByText('Agent créé en mémoire.')).toBeInTheDocument()
+    expect(JSON.parse(fetchMock.mock.calls.find(([url, init]) => url === '/api/agents' && init?.method === 'POST')![1].body)).toEqual({ name: 'Expert', instructions: 'Aider', model: 'custom' })
+    expect(screen.getByLabelText('Agent')).toHaveValue('agent-2')
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'message privé' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Lancer' }))
+    expect(JSON.parse(fetchMock.mock.calls.find(([url]) => url === '/api/runs')![1].body)).toEqual({ agentId: 'agent-2', prompt: 'message privé' })
+    act(() => { source().emit(makeEvent('started', 'run.started')); source().emit(makeEvent('finished', 'run.completed')) })
+    expect(screen.getByText('Terminée')).toBeInTheDocument()
+    await act(async () => { runResponse.resolve(json({ runId: 'run-1', status: 'running' }, 202)); await runResponse.promise })
+    expect(screen.getByText('Terminée')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Prompt')).toHaveValue('')
+    expect(screen.queryByText('message privé')).not.toBeInTheDocument()
+  })
+
+  it('envoie pause, reprise et arrêt selon les états SSE, sans remplacer un état plus récent', async () => {
+    const pauseResponse = deferred<ReturnType<typeof json>>()
+    fetchMock.mockImplementation((path: string) => {
+      if (path === '/api/health') return Promise.resolve(json({ status: 'ok' }))
+      if (path === '/api/agents') return Promise.resolve(json([agent]))
+      if (path.endsWith('/pause')) return pauseResponse.promise
+      if (path.endsWith('/resume') || path.endsWith('/stop')) return Promise.resolve(json({ status: 'running' }))
+      throw new Error('Unexpected request')
+    })
+    render(<App />)
+    await screen.findByRole('option', { name: 'Analyste' })
+    act(() => source().emit(makeEvent('1', 'run.started')))
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled()
+    act(() => source().emit(makeEvent('2', 'run.paused')))
+    expect(screen.getByRole('button', { name: 'Reprendre' })).toBeDisabled()
+    await act(async () => { pauseResponse.resolve(json({ status: 'running' })); await pauseResponse.promise })
+    expect(screen.getByText('En pause')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reprendre' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/runs/run-1/resume', { method: 'POST' }))
+    act(() => source().emit(makeEvent('3', 'run.resumed')))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Arrêter' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Arrêter' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/runs/run-1/stop', { method: 'POST' }))
+    act(() => source().emit(makeEvent('4', 'run.stopped')))
+    const section = screen.getByRole('heading', { name: 'Exécutions observées' }).closest('section')!
+    expect(within(section).getByText('Arrêtée')).toBeInTheDocument()
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/runs/run-1/pause', { method: 'POST' })
+  })
+
+  it('affiche les erreurs de contrôle sans changer artificiellement le statut', async () => {
+    fetchMock.mockImplementation((path: string) => {
+      if (path === '/api/health') return Promise.resolve(json({ status: 'ok' }))
+      if (path === '/api/agents') return Promise.resolve(json([agent]))
+      return Promise.resolve(json({ error: 'private' }, 409))
+    })
+    render(<App />)
+    await screen.findByRole('option', { name: 'Analyste' })
+    act(() => source().emit(makeEvent('1', 'run.started')))
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 409')
+    expect(screen.getByText('En cours')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled()
+    expect(screen.queryByText('private')).not.toBeInTheDocument()
   })
 })
