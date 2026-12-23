@@ -129,7 +129,7 @@ describe('dashboard connecté', () => {
     expect(screen.getByLabelText('Agent')).toHaveValue('agent-2')
     fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'message privé' } })
     fireEvent.click(screen.getByRole('button', { name: 'Lancer' }))
-    expect(JSON.parse(fetchMock.mock.calls.find(([url]) => url === '/api/runs')![1].body)).toEqual({ agentId: 'agent-2', prompt: 'message privé' })
+    expect(JSON.parse(fetchMock.mock.calls.find(([url]) => url === '/api/runs')![1].body)).toEqual({ agentId: 'agent-2', prompt: 'message privé', maxTurns: 8 })
     act(() => { source().emit(makeEvent('started', 'run.started')); source().emit(makeEvent('finished', 'run.completed')) })
     expect(screen.getByText('Terminée')).toBeInTheDocument()
     await act(async () => { runResponse.resolve(json({ runId: 'run-1', status: 'running' }, 202)); await runResponse.promise })
@@ -220,5 +220,33 @@ describe('dashboard connecté', () => {
     fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Présente-toi' } })
     fireEvent.click(screen.getByRole('button', { name: 'Lancer' }))
     expect(await screen.findByText('Bonjour, je suis prêt.')).toBeInTheDocument()
+  })
+
+  it('envoie les limites configurées et affiche la limite ayant échoué', async () => {
+    fetchMock.mockImplementation((path: string, init?: RequestInit) => {
+      if (path === '/api/health') return Promise.resolve(json({ status: 'ok' }))
+      if (path === '/api/agents') return Promise.resolve(json([agent]))
+      if (path === '/api/config/model-provider') return Promise.resolve(json({ configured: true, provider: 'openai', model: 'gpt-4o' }))
+      if (path === '/api/runs' && init?.method === 'POST') return Promise.resolve(json({ runId: 'run-budget', status: 'running' }, 202))
+      if (path === '/api/runs/run-budget') return Promise.resolve(json({ runId: 'run-budget', status: 'failed', error: 'Budget exceeded', limit: 'toolCalls' }))
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    render(<App />)
+    await screen.findByRole('option', { name: 'Analyste' })
+    fireEvent.change(screen.getByLabelText('Agent'), { target: { value: agent.id } })
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Fais le travail' } })
+    fireEvent.change(screen.getByLabelText('Tokens maximum'), { target: { value: '1200' } })
+    fireEvent.change(screen.getByLabelText('Durée maximum en ms'), { target: { value: '5000' } })
+    fireEvent.change(screen.getByLabelText('Appels d’outil maximum'), { target: { value: '4' } })
+    fireEvent.change(screen.getByLabelText('Transferts maximum'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Lancer' }))
+    expect(await screen.findByText('Limite atteinte : appels d’outil')).toBeInTheDocument()
+    const call = fetchMock.mock.calls.find(([path, init]) => path === '/api/runs' && init?.method === 'POST')
+    expect(JSON.parse(call![1].body)).toEqual({
+      agentId: agent.id,
+      prompt: 'Fais le travail',
+      maxTurns: 8,
+      budget: { maxTotalTokens: 1200, maxDurationMs: 5000, maxToolCalls: 4, maxHandoffs: 2 },
+    })
   })
 })

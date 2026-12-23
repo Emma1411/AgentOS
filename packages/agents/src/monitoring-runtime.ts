@@ -7,6 +7,7 @@
 import OpenAI from 'openai'
 import type { ChatCompletion, ChatCompletionMessageParam } from 'openai/resources/chat/completions'
 import { Agent, Response } from './types.js'
+import type { RunBudget } from './budget.js'
 import { requestCompletion } from './openai-adapter.js'
 import {
   AgentRuntime,
@@ -131,6 +132,7 @@ export interface AgentRunOptions {
   runId?: string
   timeoutMs?: number
   maxRetries?: number
+  budget?: RunBudget
   signal?: AbortSignal
 }
 
@@ -301,6 +303,7 @@ export class MonitoringRuntime {
         debug: options.debug,
         timeoutMs: options.timeoutMs,
         maxRetries: options.maxRetries,
+        budget: options.budget,
         signal: options.signal,
       }
       const handle = runtime.start(runOptions)

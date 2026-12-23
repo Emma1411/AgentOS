@@ -7,7 +7,9 @@ type Agent = { id: string; name: string; model: string }
 type RuntimeEvent = { id: string; runId: string; agentId: string; type: string; timestamp: string }
 type ProviderId = 'openai' | 'deepseek'
 type ProviderSettings = { configured: boolean; provider: ProviderId; model: string }
-type RunResult = { status: RunStatus; agentId?: string; output?: string; error?: string }
+type BudgetLimit = 'turns' | 'tokens' | 'duration' | 'toolCalls' | 'handoffs'
+type RunBudget = { maxTotalTokens?: number; maxDurationMs?: number; maxToolCalls?: number; maxHandoffs?: number }
+type RunResult = { status: RunStatus; agentId?: string; output?: string; error?: string; limit?: BudgetLimit }
 type RunStatus = 'running' | 'paused' | 'completed' | 'failed' | 'stopped' | 'cancelled' | 'unknown'
 type Run = { id: string; agentId: string; status: RunStatus }
 type Connection = 'connecting' | 'connected' | 'disconnected'
@@ -20,6 +22,9 @@ const statusByEvent: Record<string, RunStatus> = {
 const statusLabels: Record<RunStatus, string> = {
   running: 'En cours', paused: 'En pause', completed: 'Terminée', failed: 'Échouée',
   stopped: 'Arrêtée', cancelled: 'Annulée', unknown: 'Inconnu',
+}
+const budgetLimitLabels: Record<BudgetLimit, string> = {
+  turns: 'tours', tokens: 'tokens', duration: 'durée', toolCalls: 'appels d’outil', handoffs: 'transferts',
 }
 const eventLabels: Record<string, string> = {
   'run.started': 'Exécution démarrée', 'agent.started': 'Agent démarré',
@@ -80,6 +85,8 @@ export default function App() {
   const [model, setModel] = useState('')
   const [agentId, setAgentId] = useState('')
   const [prompt, setPrompt] = useState('')
+  const [maxTurns, setMaxTurns] = useState('8')
+  const [budgetInputs, setBudgetInputs] = useState({ maxTotalTokens: '', maxDurationMs: '', maxToolCalls: '', maxHandoffs: '' })
   const [creating, setCreating] = useState(false)
   const [launching, setLaunching] = useState(false)
   const [pendingRuns, setPendingRuns] = useState<Record<string, boolean>>({})
@@ -156,6 +163,7 @@ export default function App() {
               agentId: runAgentId,
               ...(typeof value.output === 'string' ? { output: value.output } : {}),
               ...(typeof value.error === 'string' ? { error: value.error } : {}),
+              ...(value.limit === 'turns' || value.limit === 'tokens' || value.limit === 'duration' || value.limit === 'toolCalls' || value.limit === 'handoffs' ? { limit: value.limit } : {}),
             } }))
             return
           }
@@ -203,7 +211,13 @@ export default function App() {
     if (!agentId || !prompt.trim() || launching) return
     setLaunching(true); setError(''); setNotice('')
     try {
-      const value = await request('/api/runs', post({ agentId, prompt: prompt.trim() }))
+      const budget: RunBudget = {
+        ...(budgetInputs.maxTotalTokens ? { maxTotalTokens: Number(budgetInputs.maxTotalTokens) } : {}),
+        ...(budgetInputs.maxDurationMs ? { maxDurationMs: Number(budgetInputs.maxDurationMs) } : {}),
+        ...(budgetInputs.maxToolCalls ? { maxToolCalls: Number(budgetInputs.maxToolCalls) } : {}),
+        ...(budgetInputs.maxHandoffs ? { maxHandoffs: Number(budgetInputs.maxHandoffs) } : {}),
+      }
+      const value = await request('/api/runs', post({ agentId, prompt: prompt.trim(), maxTurns: Number(maxTurns), ...(Object.keys(budget).length ? { budget } : {}) }))
       if (!isRecord(value) || typeof value.runId !== 'string') throw new Error('Invalid run')
       setPrompt('')
       setNotice('Exécution demandée. Son état est déduit des événements reçus.')
@@ -278,6 +292,13 @@ export default function App() {
           <form onSubmit={launch} className="form-stack">
             <label>Agent<select value={agentId} onChange={(e) => setAgentId(e.target.value)} required><option value="">Sélectionner un agent</option>{agents.map((agent) => <option value={agent.id} key={agent.id}>{agent.name}</option>)}</select></label>
             <label>Prompt<textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={8000} required rows={5} /></label>
+            <label>Tours maximum<input aria-label="Tours maximum" type="number" min="1" max="12" step="1" value={maxTurns} onChange={(event) => setMaxTurns(event.target.value)} required /></label>
+            <fieldset className="budget-fields"><legend>Limites facultatives du run</legend>
+              <label>Tokens totaux<input aria-label="Tokens maximum" type="number" min="1" step="1" value={budgetInputs.maxTotalTokens} onChange={(event) => setBudgetInputs((current) => ({ ...current, maxTotalTokens: event.target.value }))} placeholder="Sans limite" /></label>
+              <label>Durée (ms)<input aria-label="Durée maximum en ms" type="number" min="1" step="1" value={budgetInputs.maxDurationMs} onChange={(event) => setBudgetInputs((current) => ({ ...current, maxDurationMs: event.target.value }))} placeholder="Sans limite" /></label>
+              <label>Appels d’outil<input aria-label="Appels d’outil maximum" type="number" min="0" step="1" value={budgetInputs.maxToolCalls} onChange={(event) => setBudgetInputs((current) => ({ ...current, maxToolCalls: event.target.value }))} placeholder="Sans limite" /></label>
+              <label>Transferts<input aria-label="Transferts maximum" type="number" min="0" step="1" value={budgetInputs.maxHandoffs} onChange={(event) => setBudgetInputs((current) => ({ ...current, maxHandoffs: event.target.value }))} placeholder="Sans limite" /></label>
+            </fieldset>
             <button type="submit" disabled={launching || !agents.length}>Lancer</button>
           </form>
           <p className="muted">Les prompts ne sont pas conservés. Le résultat final est affiché localement pour cette session.</p>
@@ -287,7 +308,7 @@ export default function App() {
         <div className="activity-heading"><div><p className="eyebrow">SUIVI</p><h2 id="runs-title">Exécutions observées</h2></div><span className="soon-badge">Depuis le flux</span></div>
         <p className="muted">États déduits des événements conservés, éventuellement incomplets ou périmés en cas de déconnexion. Les actions peuvent être refusées si l’état a changé.</p>
         {runs.length === 0 ? <p className="empty-state">Aucune exécution dans l’historique reçu.</p> : <ul className="run-list">{runs.map((run) => <li key={run.id} className="run-row">
-          <div><strong>Exécution {run.id}</strong><p className="muted">Agent observé : {agents.find((agent) => agent.id === run.agentId)?.name ?? run.agentId} · <span className="run-status">{statusLabels[run.status]}</span></p>{runResults[run.id]?.output && <pre className="run-output" aria-label={`Résultat de ${run.id}`}>{runResults[run.id].output}</pre>}{runResults[run.id]?.error && <p className="run-error" role="status">{runResults[run.id].error}</p>}</div>
+          <div><strong>Exécution {run.id}</strong><p className="muted">Agent observé : {agents.find((agent) => agent.id === run.agentId)?.name ?? run.agentId} · <span className="run-status">{statusLabels[run.status]}</span></p>{runResults[run.id]?.limit && <p className="run-error" role="status">Limite atteinte : {budgetLimitLabels[runResults[run.id].limit!]}</p>}{runResults[run.id]?.output && <pre className="run-output" aria-label={`Résultat de ${run.id}`}>{runResults[run.id].output}</pre>}{runResults[run.id]?.error && <p className="run-error" role="status">{runResults[run.id].error}</p>}</div>
           <div className="actions">{run.status === 'running' && <button className="secondary" disabled={pendingRuns[run.id]} onClick={() => void control(run.id, 'pause')}>Pause</button>}{run.status === 'paused' && <button className="secondary" disabled={pendingRuns[run.id]} onClick={() => void control(run.id, 'resume')}>Reprendre</button>}{(run.status === 'running' || run.status === 'paused') && <button className="secondary danger" disabled={pendingRuns[run.id]} onClick={() => void control(run.id, 'stop')}>Arrêter</button>}</div>
         </li>)}</ul>}
       </section>

@@ -88,6 +88,8 @@ button.danger { color: #ffb6b6; border-color: #ee88884d; }
 button.text-button { padding: 2px 4px; color: #c5baff; background: transparent; text-decoration: underline; }
 .run-output { max-width: min(720px, 70vw); margin: 12px 0 0; padding: 14px; color: #dce8e2; border: 1px solid #71d7b133; border-radius: 9px; background: #101923; font: inherit; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .run-error { max-width: 720px; margin: 10px 0 0; padding: 11px 13px; color: #ffb9b9; border: 1px solid #e871714d; border-radius: 8px; background: #e8717112; font-size: 12px; }
+.budget-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.budget-fields legend { padding: 0 6px; color: var(--muted); font-size: 12px; }
 
 @media (max-width: 680px) {
   .dashboard-shell { width: min(100% - 32px, 520px); }
@@ -101,4 +103,5 @@ button.text-button { padding: 2px 4px; color: #c5baff; background: transparent; 
   .environment { max-width: 220px; line-height: 1.4; }
   .run-row, .event-list li { align-items: flex-start; flex-direction: column; }
   .run-output { max-width: 100%; }
+  .budget-fields { grid-template-columns: 1fr; }
 }

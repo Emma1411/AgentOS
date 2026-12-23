@@ -109,6 +109,101 @@ describe('AgentRuntime', () => {
     expect(provider.complete).toHaveBeenCalledOnce()
   })
 
+  it('fails with the turns limit when the last turn still requests tools', async () => {
+    const events = new InMemoryEventStore()
+    const tool = vi.fn(() => 'called')
+    const provider = providerWith({
+      message: { role: 'assistant', tool_calls: [{ id: 'call', function: { name: 'work', arguments: '{}' } }] },
+    })
+    const handle = new AgentRuntime(provider, events).start({
+      agent: new Agent({ functions: [{ name: 'work', func: tool, descriptor: { name: 'work', description: 'work', parameters: {} } }] }),
+      messages: [],
+      maxTurns: 1,
+    })
+
+    await expect(handle.promise).rejects.toMatchObject({ name: 'BudgetExceededError', limit: 'turns' })
+    expect(handle.status).toBe('failed')
+    expect(tool).toHaveBeenCalledOnce()
+    expect(events.list(handle.id).at(-1)).toMatchObject({ type: 'run.failed', metadata: { limit: 'turns' } })
+  })
+
+  it('enforces the token budget before executing more tools', async () => {
+    const tool = vi.fn(() => 'called')
+    const provider = providerWith({
+      message: { role: 'assistant', tool_calls: [{ id: 'call', function: { name: 'work', arguments: '{}' } }] },
+      usage: { promptTokens: 7, completionTokens: 3 },
+    })
+    const handle = new AgentRuntime(provider).start({
+      agent: new Agent({ functions: [{ name: 'work', func: tool, descriptor: { name: 'work', description: 'work', parameters: {} } }] }),
+      messages: [],
+      budget: { maxTotalTokens: 10 },
+    })
+
+    await expect(handle.promise).rejects.toMatchObject({ name: 'BudgetExceededError', limit: 'tokens' })
+    expect(tool).not.toHaveBeenCalled()
+  })
+
+  it('aborts a run when its duration budget expires', async () => {
+    const provider: ModelProvider = { complete: vi.fn(() => new Promise<ModelResult>(() => {})) }
+    const events = new InMemoryEventStore()
+    const handle = new AgentRuntime(provider, events).start({ agent: new Agent(), messages: [], budget: { maxDurationMs: 20 } })
+
+    await expect(handle.promise).rejects.toMatchObject({ name: 'BudgetExceededError', limit: 'duration' })
+    expect(handle.status).toBe('failed')
+    expect(events.list(handle.id).at(-1)).toMatchObject({ type: 'run.failed', metadata: { limit: 'duration' } })
+  })
+
+  it('enforces the tool-call budget before invoking the next tool', async () => {
+    const tool = vi.fn(() => 'called')
+    const provider = providerWith({
+      message: { role: 'assistant', tool_calls: [{ id: 'call', function: { name: 'work', arguments: '{}' } }] },
+    })
+    const handle = new AgentRuntime(provider).start({
+      agent: new Agent({ functions: [{ name: 'work', func: tool, descriptor: { name: 'work', description: 'work', parameters: {} } }] }),
+      messages: [],
+      budget: { maxToolCalls: 0 },
+    })
+
+    await expect(handle.promise).rejects.toMatchObject({ name: 'BudgetExceededError', limit: 'toolCalls' })
+    expect(tool).not.toHaveBeenCalled()
+  })
+
+  it('enforces the handoff budget when a tool transfers control', async () => {
+    const specialist = new Agent({ name: 'Specialist' })
+    const provider = providerWith({
+      message: { role: 'assistant', tool_calls: [{ id: 'call', function: { name: 'transfer', arguments: '{}' } }] },
+    })
+    const handle = new AgentRuntime(provider).start({
+      agent: new Agent({ functions: [{ name: 'transfer', func: () => specialist, descriptor: { name: 'transfer', description: 'transfer', parameters: {} } }] }),
+      messages: [],
+      budget: { maxHandoffs: 0 },
+    })
+
+    await expect(handle.promise).rejects.toMatchObject({ name: 'BudgetExceededError', limit: 'handoffs' })
+  })
+
+  it('keeps processing a tool batch with the agent that requested it after a handoff', async () => {
+    const specialist = new Agent({ name: 'Specialist' })
+    const followingTool = vi.fn(() => 'coordinator tool result')
+    const provider = providerWith(
+      { message: { role: 'assistant', tool_calls: [
+        { id: 'handoff', function: { name: 'transfer', arguments: '{}' } },
+        { id: 'following', function: { name: 'coordinator-only', arguments: '{}' } },
+      ] } },
+      { message: { role: 'assistant', content: 'done' } },
+    )
+    const result = await new AgentRuntime(provider).start({
+      agent: new Agent({ name: 'Coordinator', functions: [
+        { name: 'transfer', func: () => specialist, descriptor: { name: 'transfer', description: 'transfer', parameters: {} } },
+        { name: 'coordinator-only', func: followingTool, descriptor: { name: 'coordinator-only', description: 'coordinator only', parameters: {} } },
+      ] }),
+      messages: [],
+    }).promise
+
+    expect(followingTool).toHaveBeenCalledOnce()
+    expect(result.response.messages).toContainEqual(expect.objectContaining({ role: 'tool', content: 'coordinator tool result' }))
+  })
+
   it('does not execute tools when executeTools is disabled', async () => {
     const tool = vi.fn(() => 'should not execute')
     const agent = new Agent({

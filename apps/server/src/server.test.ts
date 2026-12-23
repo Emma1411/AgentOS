@@ -170,6 +170,23 @@ describe('configuration locale et résultats', () => {
     expect(complete).toHaveBeenCalledWith(expect.objectContaining({ agent: expect.objectContaining({ model: 'deepseek-chat' }) }))
   })
 
+  it('transmet le budget reçu à l’exécution et renvoie la limite atteinte dans le résultat', async () => {
+    complete.mockResolvedValueOnce({ choices: [{ message: {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{ id: 'tool-call', type: 'function', function: { name: 'work', arguments: '{}' } }],
+    } }] })
+    await configure()
+    const response = await fetch(`${base}/api/runs`, json({ agentId, prompt: 'bonjour', maxTurns: 3, budget: { maxToolCalls: 0 } }))
+    expect(response.status).toBe(202)
+    const { runId } = await response.json() as { runId: string }
+    await expect(waitResult(runId, 'failed')).resolves.toMatchObject({
+      error: expect.stringContaining('toolCalls'),
+      limit: 'toolCalls',
+    })
+    expect((await fetch(`${base}/api/runs`, json({ agentId, prompt: 'bonjour', budget: { maxToolCalls: -1 } }))).status).toBe(400)
+  })
+
   it('accepts a custom provider model and rejects unknown providers or invalid models', async () => {
     expect((await fetch(`${base}/api/config/model-provider`, json({ apiKey: secret, provider: 'deepseek', model: 'deepseek-reasoner' }))).status).toBe(200)
     expect((await fetch(`${base}/api/config/model-provider`).then((response) => response.json())).model).toBe('deepseek-reasoner')

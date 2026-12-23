@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { Agent, MonitoringRuntime, createOpenAIClient, OpenAIModelProvider, type AgentModelProvider, type InMemoryRuntimeEventStore, type MonitoringRuntimeEvent } from '@agent-ia/agents'
+import { Agent, BudgetExceededError, MonitoringRuntime, createOpenAIClient, OpenAIModelProvider, type AgentModelProvider, type BudgetLimit, type InMemoryRuntimeEventStore, type MonitoringRuntimeEvent, type RunBudget } from '@agent-ia/agents'
 import type { AddressInfo } from 'node:net'
 import { pathToFileURL } from 'node:url'
 
@@ -14,7 +14,7 @@ export interface ModelProviderConfiguration {
   model: string
 }
 
-type RunResult = { runId: string; status: 'running' | 'paused' | 'completed' | 'failed' | 'stopped'; output?: string; error?: string }
+type RunResult = { runId: string; status: 'running' | 'paused' | 'completed' | 'failed' | 'stopped'; output?: string; error?: string; limit?: BudgetLimit }
 
 /** Credentials stay in process memory; validity is checked by the selected provider on use. */
 export class ConfigurableOpenAIProvider implements AgentModelProvider {
@@ -204,6 +204,11 @@ export function createMonitoringServer(
         sendJson(response, 400, { error: 'Le message doit contenir entre 1 et 8 000 caractères.' })
         return
       }
+      const budget = parseRunBudget(body.budget)
+      if (body.budget !== undefined && budget === null) {
+        sendJson(response, 400, { error: 'Le budget d’exécution est invalide.' })
+        return
+      }
       if (config && !config.configured) {
         sendJson(response, 503, { error: 'Configurez une clé OpenAI avant de lancer une exécution.' })
         return
@@ -219,13 +224,19 @@ export function createMonitoringServer(
         runId,
         messages: [{ role: 'user', content: prompt.trim() }],
         maxTurns: boundedMaxTurns,
+        ...(budget ? { budget } : {}),
       }).then((result) => {
         const last: unknown = result.messages.at(-1)
         const output = result.status === 'completed' && isRecord(last) && last.role === 'assistant' && typeof last.content === 'string' && (!Array.isArray(last.tool_calls) || last.tool_calls.length === 0)
           ? last.content : undefined
         finish({ runId, status: result.status, ...(output === undefined ? {} : { output }) })
       }, (error: unknown) => {
-        finish({ runId, status: 'failed', error: safeError(error) })
+        finish({
+          runId,
+          status: 'failed',
+          error: safeError(error),
+          ...(error instanceof BudgetExceededError ? { limit: error.limit } : {}),
+        })
       })
       sendJson(response, 202, { runId, status: 'running' })
       return
@@ -279,6 +290,7 @@ function validKey(value: unknown): value is string {
 }
 
 function safeError(error: unknown): string {
+  if (error instanceof BudgetExceededError) return `La limite d’exécution « ${error.limit} » a été atteinte.`
   if (isRecord(error)) {
     const status = error.status
     if (status === 401) return 'Le fournisseur a refusé l’authentification (401). Vérifiez la configuration.'
@@ -291,6 +303,25 @@ function safeError(error: unknown): string {
     if (error.name === 'APIConnectionError' || error.name === 'APIConnectionTimeoutError') return 'La connexion au fournisseur a échoué. Vérifiez le réseau et réessayez.'
   }
   return 'L’exécution a échoué. Vérifiez la configuration et réessayez.'
+}
+
+function parseRunBudget(value: unknown): RunBudget | null {
+  if (!isRecord(value)) return null
+  const allowed: Record<keyof RunBudget, number> = {
+    maxTotalTokens: 1,
+    maxDurationMs: 1,
+    maxToolCalls: 0,
+    maxHandoffs: 0,
+  }
+  const parsed: RunBudget = {}
+  for (const [key, min] of Object.entries(allowed)) {
+    const candidate = value[key]
+    if (candidate === undefined) continue
+    if (typeof candidate !== 'number' || !Number.isInteger(candidate) || candidate < min) return null
+    parsed[key as keyof RunBudget] = candidate
+  }
+  if (Object.keys(value).some((key) => !Object.hasOwn(allowed, key))) return null
+  return parsed
 }
 
 function safeEvent(event: MonitoringRuntimeEvent): MonitoringRuntimeEvent {
