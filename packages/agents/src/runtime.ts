@@ -63,6 +63,7 @@ export interface ModelProvider {
 }
 
 export interface RunOptions {
+  runId?: string
   agent: Agent
   messages: RuntimeMessage[]
   contextVariables?: Record<string, unknown>
@@ -85,6 +86,7 @@ export interface RunHandle {
   id: string
   readonly status: RunStatus
   readonly promise: Promise<RunResult>
+  snapshot(): Response
   pause(): void
   resume(): void
   cancel(reason?: string): void
@@ -126,6 +128,7 @@ interface RunControl {
   externalAbortListener?: () => void
   resumeGate?: Promise<void>
   openResumeGate?: () => void
+  snapshot?: () => Response
 }
 
 /** Provider-agnostic, in-process agent runtime with bounded turns and observable lifecycle events. */
@@ -138,7 +141,8 @@ export class AgentRuntime {
   ) {}
 
   start(options: RunOptions): RunHandle {
-    const id = randomUUID()
+    const id = options.runId ?? randomUUID()
+    if (!id.trim() || this.controls.has(id)) throw new Error('Run id must be unique and nonempty')
     const controller = new AbortController()
     const control: RunControl = { status: 'queued', controller, paused: false, externalSignal: options.signal }
     this.controls.set(id, control)
@@ -146,7 +150,10 @@ export class AgentRuntime {
     if (options.signal) {
       if (options.signal.aborted) controller.abort(options.signal.reason)
       else {
-        control.externalAbortListener = () => controller.abort(options.signal?.reason)
+        control.externalAbortListener = () => {
+          controller.abort(options.signal?.reason)
+          control.openResumeGate?.()
+        }
         options.signal.addEventListener('abort', control.externalAbortListener, { once: true })
       }
     }
@@ -155,6 +162,7 @@ export class AgentRuntime {
       id,
       get status() { return control.status },
       promise: this.execute(id, options, control),
+      snapshot: () => control.snapshot?.() ?? new Response({ agent: options.agent }),
       pause: () => this.pause(id),
       resume: () => this.resume(id),
       cancel: (reason) => this.cancel(id, reason),
@@ -196,6 +204,11 @@ export class AgentRuntime {
     const initialMessages = structuredClone(options.messages)
     const history = structuredClone(options.messages)
     const maxTurns = options.maxTurns ?? 8
+    control.snapshot = () => new Response({
+      messages: structuredClone(history.slice(initialMessages.length)),
+      agent: activeAgent,
+      context_variables: { ...contextVariables },
+    })
 
     try {
       if (!Number.isInteger(maxTurns) || maxTurns < 1) throw new Error('maxTurns must be a positive integer')
@@ -204,7 +217,7 @@ export class AgentRuntime {
       this.publish(runId, 'agent.started', activeAgent.name)
 
       for (let turn = 0; turn < maxTurns; turn += 1) {
-          await this.waitUntilRunning(control)
+        await this.waitUntilRunning(control)
         this.throwIfAborted(control.controller.signal)
         this.publish(runId, 'model.requested', activeAgent.name, undefined, { turn: turn + 1 })
         const modelStartedAt = Date.now()
@@ -325,7 +338,7 @@ export class AgentRuntime {
         }
         if (attempt >= retries) throw error
         this.publish(runId, 'model.retry', agent.name, undefined, { turn: turn + 1, attempt: attempt + 1 })
-        await new Promise<void>((resolve) => setTimeout(resolve, Math.min(250 * 2 ** attempt, 2_000)))
+        await this.awaitWithAbort(new Promise<void>((resolve) => setTimeout(resolve, Math.min(250 * 2 ** attempt, 2_000))), control.controller.signal)
       } finally {
         control.controller.signal.removeEventListener('abort', abortFromRun)
         if (timeout !== undefined) clearTimeout(timeout)
@@ -336,7 +349,10 @@ export class AgentRuntime {
   private awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
     if (signal.aborted) return Promise.reject(signal.reason ?? new Error('Operation aborted'))
     return new Promise<T>((resolve, reject) => {
-      const onAbort = () => reject(signal.reason ?? new Error('Operation aborted'))
+      const onAbort = () => {
+        signal.removeEventListener('abort', onAbort)
+        reject(signal.reason ?? new Error('Operation aborted'))
+      }
       signal.addEventListener('abort', onAbort, { once: true })
       promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
     })

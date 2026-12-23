@@ -54,6 +54,27 @@ describe('monitoring server', () => {
     expect(missing.status).toBe(404)
   })
 
+  it('pauses, resumes and stops a run through the shared engine', async () => {
+    vi.mocked(provider.complete).mockImplementationOnce(() => new Promise(() => {}))
+    const created = await fetch(`${base}/api/agents`, {
+      method: 'POST', body: JSON.stringify({ name: 'Helper', instructions: 'Be helpful.' }),
+    })
+    const agent = await created.json() as { id: string }
+    const started = await fetch(`${base}/api/runs`, {
+      method: 'POST', body: JSON.stringify({ agentId: agent.id, prompt: 'hello' }),
+    })
+    const { runId } = await started.json() as { runId: string }
+    for (const [action, expected] of [['pause', 'paused'], ['resume', 'running'], ['stop', 'running']]) {
+      const response = await fetch(`${base}/api/runs/${runId}/${action}`, { method: 'POST' })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ status: expected })
+    }
+    await vi.waitFor(async () => {
+      const events = await (await fetch(`${base}/api/events?runId=${runId}`)).json() as Array<{ type: string }>
+      expect(events.some((event) => event.type === 'run.stopped')).toBe(true)
+    })
+  })
+
   it('rejects cross-origin and nonlocal host requests', async () => {
     expect((await fetch(`${base}/api/agents`, { headers: { origin: 'https://example.com' } })).status).toBe(403)
     const status = await new Promise<number | undefined>((resolve, reject) => {
