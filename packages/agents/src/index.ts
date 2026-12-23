@@ -21,6 +21,7 @@ export type {
 	AgentMemoryStore,
 	RuntimeAgentEntry,
 	AgentRunOptions,
+	AgentRunCheckpoint,
 	RuntimeRunResult,
 	WorkflowStep,
 } from './monitoring-runtime.js'

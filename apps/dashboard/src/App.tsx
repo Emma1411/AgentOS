@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import ModelSettings, { type ProviderId, type ProviderSettings } from './ModelSettings'
 
 const HISTORY_LIMIT = 300
 
-type Agent = { id: string; name: string; model: string }
+type Agent = { id: string; name: string; model: string; provider?: ProviderId }
 type RuntimeEvent = { id: string; runId: string; agentId: string; type: string; timestamp: string }
-type ProviderId = 'openai' | 'deepseek'
-type ProviderSettings = { configured: boolean; provider: ProviderId; model: string }
 type BudgetLimit = 'turns' | 'tokens' | 'duration' | 'toolCalls' | 'handoffs'
 type RunBudget = { maxTotalTokens?: number; maxDurationMs?: number; maxToolCalls?: number; maxHandoffs?: number }
 type RunResult = { status: RunStatus; agentId?: string; output?: string; error?: string; limit?: BudgetLimit }
@@ -63,7 +62,7 @@ function parseAgent(value: unknown): Agent {
   if (!isRecord(value) || typeof value.id !== 'string' || typeof value.name !== 'string' || typeof value.model !== 'string') {
     throw new Error('Invalid agent')
   }
-  return { id: value.id, name: value.name, model: value.model }
+  return { id: value.id, name: value.name, model: value.model, ...(value.provider === 'openai' || value.provider === 'deepseek' ? { provider: value.provider } : {}) }
 }
 
 function post(body?: unknown): RequestInit {
@@ -83,6 +82,7 @@ export default function App() {
   const [name, setName] = useState('')
   const [instructions, setInstructions] = useState('')
   const [model, setModel] = useState('')
+  const [agentProvider, setAgentProvider] = useState<ProviderId | ''>('')
   const [agentId, setAgentId] = useState('')
   const [prompt, setPrompt] = useState('')
   const [maxTurns, setMaxTurns] = useState('8')
@@ -91,8 +91,7 @@ export default function App() {
   const [launching, setLaunching] = useState(false)
   const [pendingRuns, setPendingRuns] = useState<Record<string, boolean>>({})
   const [providerSettings, setProviderSettings] = useState<ProviderSettings>({ configured: false, provider: 'openai', model: 'gpt-4o' })
-  const [apiKey, setApiKey] = useState('')
-  const [savingProvider, setSavingProvider] = useState(false)
+  const configRevision = useRef(0)
   const [showProviderSetup, setShowProviderSetup] = useState(true)
   const [runResults, setRunResults] = useState<Record<string, RunResult>>({})
 
@@ -112,9 +111,8 @@ export default function App() {
       if (!controller.signal.aborted) setError(`Chargement des agents impossible : ${errorMessage(cause)}.`)
     }).finally(() => { if (!controller.signal.aborted) setAgentsLoading(false) })
     void request('/api/config/model-provider', { signal: controller.signal }).then((value) => {
-      if (!isRecord(value) || typeof value.configured !== 'boolean' || (value.provider !== 'openai' && value.provider !== 'deepseek') || typeof value.model !== 'string') return
+      if (controller.signal.aborted || configRevision.current !== 0 || !isRecord(value) || typeof value.configured !== 'boolean' || (value.provider !== 'openai' && value.provider !== 'deepseek') || typeof value.model !== 'string') return
       setProviderSettings({ configured: value.configured, provider: value.provider, model: value.model })
-      setModel(value.model)
       if (value.configured) setShowProviderSetup(false)
     }).catch(() => { /* Keep local defaults and let the user configure later. */ })
 
@@ -134,22 +132,13 @@ export default function App() {
     return () => { controller.abort(); source?.close() }
   }, [])
 
-  async function saveProvider(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if ((!apiKey.trim() && !providerSettings.configured) || savingProvider) return
-    setSavingProvider(true); setError(''); setNotice('')
-    try {
-      const value = await request('/api/config/model-provider', post({ ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), provider: providerSettings.provider, model: providerSettings.model.trim() }))
-      if (!isRecord(value) || value.configured !== true) throw new Error('Invalid provider configuration')
-      setProviderSettings((current) => ({ ...current, configured: true }))
-      setApiKey('')
-      setModel(providerSettings.model)
-      const refreshedAgents = await request('/api/agents')
-      if (Array.isArray(refreshedAgents)) setAgents(refreshedAgents.map(parseAgent))
-      setShowProviderSetup(false)
-      setNotice('Fournisseur configuré en mémoire pour cette session.')
-    } catch (cause) { setError(`Configuration du fournisseur impossible : ${errorMessage(cause)}.`) }
-    finally { setSavingProvider(false) }
+  function providerSaved(settings: ProviderSettings) {
+    setProviderSettings(settings)
+    setShowProviderSetup(false)
+    setNotice(settings.configured ? 'Fournisseur configuré.' : 'Clé supprimée du coffre.')
+    void request('/api/agents').then((value) => {
+      if (Array.isArray(value)) setAgents(value.map(parseAgent))
+    }).catch(() => { /* Configuration succeeded even if refresh fails. */ })
   }
 
   async function pollRun(runId: string, runAgentId: string) {
@@ -198,10 +187,10 @@ export default function App() {
     if (!name.trim() || !instructions.trim() || creating) return
     setCreating(true); setError(''); setNotice('')
     try {
-      const agent = parseAgent(await request('/api/agents', post({ name: name.trim(), instructions: instructions.trim(), ...(model.trim() ? { model: model.trim() } : {}) })))
+      const agent = parseAgent(await request('/api/agents', post({ name: name.trim(), instructions: instructions.trim(), ...(model.trim() ? { model: model.trim() } : {}), ...(agentProvider ? { provider: agentProvider } : {}) })))
       setAgents((current) => [...current.filter((item) => item.id !== agent.id), agent])
       setAgentId(agent.id); setName(''); setInstructions(''); setModel('')
-      setNotice('Agent créé en mémoire.')
+      setNotice('Agent créé.')
     } catch (cause) { setError(`Création de l’agent impossible : ${errorMessage(cause)}.`) }
     finally { setCreating(false) }
   }
@@ -250,26 +239,12 @@ export default function App() {
         <p className="intro-copy">Suivez vos agents et les événements reçus pendant cette session.</p>
         <p className="api-health">{health}</p>
       </section>
-      <aside className="safety-note">Les agents disparaissent au redémarrage ; les exécutions et événements sont enregistrés en clair localement. Serveur local sans authentification : ne pas exposer et ne pas utiliser en production.</aside>
+      <aside className="safety-note">Les agents, exécutions et événements sont enregistrés en clair localement. Serveur local sans authentification : ne pas exposer et ne pas utiliser en production.</aside>
       {error && <p className="alert error" role="alert">{error}</p>}
       {notice && <p className="alert success" role="status">{notice}</p>}
       {streamWarning && <p className="alert error" role="alert">Un événement invalide du flux a été ignoré.</p>}
-      {showProviderSetup && <section className="activity-card provider-setup" aria-labelledby="provider-title">
-        <div className="activity-heading"><div><p className="eyebrow">FOURNISSEUR IA</p><h2 id="provider-title">Configuration de la clé et du modèle</h2></div><button type="button" className="secondary" onClick={() => setShowProviderSetup(false)}>Ignorer pour l’instant</button></div>
-        <p className="muted">La clé est envoyée uniquement au serveur local, gardée en mémoire et oubliée au redémarrage. Ne la partagez pas et n’exposez pas ce serveur sur Internet.</p>
-        <form onSubmit={saveProvider} className="form-stack">
-          <label>Fournisseur<select aria-label="Fournisseur IA" value={providerSettings.provider} onChange={(event) => {
-            const provider = event.target.value as ProviderId
-            const model = provider === 'deepseek' ? 'deepseek-flash' : 'gpt-4o'
-            setProviderSettings((current) => ({ ...current, provider, model }))
-            setModel(model)
-          }}><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option></select></label>
-          <label>Modèle<input aria-label="Modèle du fournisseur" value={providerSettings.model} onChange={(event) => setProviderSettings((current) => ({ ...current, model: event.target.value }))} maxLength={120} required /></label>
-          <label>Clé API {providerSettings.configured && <span className="optional">(laisser vide pour garder la clé en mémoire)</span>}<input aria-label="Clé API" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} maxLength={4096} required={!providerSettings.configured} /></label>
-          <div className="provider-actions"><button type="submit" disabled={savingProvider}>{savingProvider ? 'Configuration…' : providerSettings.configured ? 'Enregistrer le fournisseur et le modèle' : 'Enregistrer la clé pour cette session'}</button>{providerSettings.configured && <button type="button" className="secondary" onClick={() => setShowProviderSetup(false)}>Garder la configuration actuelle</button>}</div>
-        </form>
-      </section>}
-      {!showProviderSetup && <p className="provider-status" role="status">{providerSettings.configured ? `Fournisseur : ${providerSettings.provider} · modèle : ${providerSettings.model} · clé en mémoire` : 'Fournisseur non configuré. Vous pouvez créer un agent, mais les exécutions nécessitent une clé.'} <button type="button" className="text-button" onClick={() => setShowProviderSetup(true)}>Configurer</button></p>}
+      {showProviderSetup && <ModelSettings settings={providerSettings} onDirty={() => { configRevision.current += 1 }} onSkip={() => { configRevision.current += 1; setShowProviderSetup(false) }} onSaving={() => { configRevision.current += 1; setError(''); setNotice('') }} onSaved={providerSaved} />}
+      {!showProviderSetup && <p className="provider-status" role="status">{providerSettings.configured ? `Fournisseur par défaut : ${providerSettings.provider} · modèle : ${providerSettings.model} · clé configurée` : 'Fournisseur par défaut non configuré. Chaque exécution nécessite une clé pour le fournisseur de son agent.'} <button type="button" className="text-button" onClick={() => setShowProviderSetup(true)}>Configurer</button></p>}
       <section className="metrics" aria-label="Indicateurs clés">
         <article className="metric-card"><p className="metric-label">Agents connus</p><p className="metric-value">{agentsLoading ? '…' : agentsAvailable ? agents.length : '—'}</p><p className="metric-note">Liste chargée depuis l’API</p></article>
         <article className="metric-card"><p className="metric-label">Exécutions observées</p><p className="metric-value">{runs.length}</p><p className="metric-note">Dans l’historique conservé</p></article>
@@ -278,11 +253,12 @@ export default function App() {
       <div className="workspace-grid">
         <section className="activity-card" aria-labelledby="agents-title">
           <div className="activity-heading"><div><p className="eyebrow">CONFIGURATION</p><h2 id="agents-title">Agents</h2></div></div>
-          {agentsLoading ? <p className="muted">Chargement…</p> : !agentsAvailable ? <p className="muted">Liste des agents indisponible.</p> : agents.length === 0 ? <p className="muted">Aucun agent chargé.</p> : <ul className="agent-list">{agents.map((agent) => <li key={agent.id}><strong>{agent.name}</strong><span>{agent.model}</span></li>)}</ul>}
+          {agentsLoading ? <p className="muted">Chargement…</p> : !agentsAvailable ? <p className="muted">Liste des agents indisponible.</p> : agents.length === 0 ? <p className="muted">Aucun agent chargé.</p> : <ul className="agent-list">{agents.map((agent) => <li key={agent.id}><strong>{agent.name}</strong><span>{agent.provider ? `${agent.provider} · ` : ''}{agent.model}</span></li>)}</ul>}
           <form onSubmit={createAgent} className="form-stack">
             <h3>Créer un agent</h3>
             <label>Nom<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required /></label>
             <label>Instructions<textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} maxLength={8000} required rows={3} /></label>
+            <label>Fournisseur de l’agent<select aria-label="Fournisseur de l’agent" value={agentProvider} onChange={(event) => setAgentProvider(event.target.value as ProviderId | '')}><option value="">Fournisseur par défaut</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option></select></label>
             <label>Modèle <span className="optional">(facultatif)</span><input value={model} onChange={(e) => setModel(e.target.value)} maxLength={120} placeholder="Modèle par défaut du serveur" /></label>
             <button type="submit" disabled={creating || agentsLoading}>Créer l’agent</button>
           </form>
@@ -301,7 +277,7 @@ export default function App() {
             </fieldset>
             <button type="submit" disabled={launching || !agents.length}>Lancer</button>
           </form>
-          <p className="muted">Les prompts ne sont pas conservés. Le résultat final est affiché localement pour cette session.</p>
+          <p className="muted">Les prompts et le contexte peuvent être enregistrés en clair dans les checkpoints de reprise.</p>
         </section>
       </div>
       <section className="activity-card" aria-labelledby="runs-title">

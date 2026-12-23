@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createOpenAIClient, MonitoringRuntime, type AgentModelProvider } from '@agent-ia/agents'
+import { Agent, Result, createOpenAIClient, MonitoringRuntime, type AgentModelProvider } from '@agent-ia/agents'
 import type { AddressInfo } from 'node:net'
 import { get, type Server } from 'node:http'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -156,7 +156,7 @@ describe('configuration locale et résultats', () => {
     for (const log of logs) expect(JSON.stringify(log.mock.calls)).not.toContain(secret)
   })
 
-  it('configures DeepSeek with its default model and applies that model to agents and runs', async () => {
+  it('configures DeepSeek for new agents without changing existing agents', async () => {
     const response = await fetch(`${base}/api/config/model-provider`, json({ apiKey: secret, provider: 'deepseek' }))
     expect(response.status).toBe(200)
     expect(makeProvider).toHaveBeenCalledWith(secret, 'deepseek')
@@ -164,14 +164,68 @@ describe('configuration locale et résultats', () => {
     expect(await (await fetch(`${base}/api/config/model-provider`)).json()).toEqual({
       configured: true, provider: 'deepseek', model: 'deepseek-flash',
     })
-    expect(runtime.getAgent(agentId)?.agent.model).toBe('deepseek-flash')
+    expect(runtime.getAgent(agentId)?.agent.model).toBe('gpt-4o')
     const created = await fetch(`${base}/api/agents`, json({ name: 'DeepSeek agent', instructions: 'Répondre.' }))
     const value = await created.json() as { id: string; model: string }
     expect(value.model).toBe('deepseek-flash')
     expect(runtime.getAgent(value.id)?.agent.model).toBe('deepseek-flash')
-    const runId = await start()
+    const started = await fetch(`${base}/api/runs`, json({ agentId: value.id, prompt: 'bonjour' }))
+    expect(started.status).toBe(202)
+    const { runId } = await started.json() as { runId: string }
     await waitResult(runId, 'completed')
     expect(complete).toHaveBeenCalledWith(expect.objectContaining({ agent: expect.objectContaining({ model: 'deepseek-flash' }) }))
+  })
+
+  it('routes each agent to its own provider and keeps credentials isolated', async () => {
+    const calls = { openai: vi.fn().mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'openai' } }] }), deepseek: vi.fn().mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'deepseek' } }] }) }
+    const createProvider = vi.fn((_key: string, provider: 'openai' | 'deepseek'): AgentModelProvider => ({ name: provider, complete: calls[provider] }))
+    const selected = new ConfigurableOpenAIProvider(undefined, createProvider)
+    const otherServer = createMonitoringServer(new MonitoringRuntime(selected))
+    try {
+      await new Promise<void>((resolve) => otherServer.listen(0, '127.0.0.1', resolve))
+      const url = `http://127.0.0.1:${(otherServer.address() as AddressInfo).port}`
+      expect((await fetch(`${url}/api/config/model-provider`, json({ provider: 'openai', model: 'gpt-4o', apiKey: 'key-openai' }))).status).toBe(200)
+      expect((await fetch(`${url}/api/config/model-provider`, json({ provider: 'deepseek', model: 'deepseek-flash' }))).status).toBe(400)
+      expect(createProvider).toHaveBeenCalledTimes(1)
+      expect((await fetch(`${url}/api/config/model-provider`, json({ provider: 'deepseek', model: 'deepseek-flash', apiKey: 'key-deepseek' }))).status).toBe(200)
+      expect(createProvider.mock.calls).toEqual([['key-openai', 'openai'], ['key-deepseek', 'deepseek']])
+      for (const [provider, model] of [['openai', 'gpt-4o'], ['deepseek', 'deepseek-flash']] as const) {
+        const created = await fetch(`${url}/api/agents`, json({ name: provider, instructions: 'Répondre', provider, model }))
+        const { id } = await created.json() as { id: string }
+        const started = await fetch(`${url}/api/runs`, json({ agentId: id, prompt: 'bonjour' }))
+        expect(started.status).toBe(202)
+        const { runId } = await started.json() as { runId: string }
+        await vi.waitFor(async () => expect((await (await fetch(`${url}/api/runs/${runId}`)).json()).status).toBe('completed'))
+        expect(calls[provider]).toHaveBeenCalledWith(expect.objectContaining({ agent: expect.objectContaining({ model }) }))
+      }
+      expect(calls.openai).toHaveBeenCalledOnce()
+      expect(calls.deepseek).toHaveBeenCalledOnce()
+      const listing = await (await fetch(`${url}/api/providers`)).text()
+      expect(listing).not.toContain('key-openai')
+      expect(listing).not.toContain('key-deepseek')
+    } finally {
+      otherServer.closeAllConnections()
+      await new Promise<void>((resolve, reject) => otherServer.close((error) => error ? reject(error) : resolve()))
+    }
+  })
+
+  it('restores provider-specific credentials from the injected vault and deletes only the selected key', () => {
+    const keys = new Map<'openai' | 'deepseek', string>()
+    const vault = {
+      get: (provider: 'openai' | 'deepseek') => keys.get(provider),
+      set: (provider: 'openai' | 'deepseek', key: string) => { keys.set(provider, key) },
+      delete: (provider: 'openai' | 'deepseek') => { keys.delete(provider) },
+    }
+    const first = new ConfigurableOpenAIProvider(undefined, makeProvider, undefined, vault)
+    first.configure({ provider: 'openai', model: 'gpt-4o', apiKey: 'key-openai' })
+    first.configure({ provider: 'deepseek', model: 'deepseek-flash', apiKey: 'key-deepseek' })
+    const restored = new ConfigurableOpenAIProvider(undefined, makeProvider, undefined, vault)
+    expect(restored.hasProvider('openai')).toBe(true)
+    expect(restored.hasProvider('deepseek')).toBe(true)
+    expect(restored.removeKey('deepseek')).toBe(true)
+    expect(restored.hasProvider('deepseek')).toBe(false)
+    expect(restored.hasProvider('openai')).toBe(true)
+    expect(JSON.stringify(restored.publicConfiguration())).not.toContain('key-openai')
   })
 
   it('transmet le budget reçu à l’exécution et renvoie la limite atteinte dans le résultat', async () => {
@@ -191,10 +245,24 @@ describe('configuration locale et résultats', () => {
     expect((await fetch(`${base}/api/runs`, json({ agentId, prompt: 'bonjour', budget: { maxToolCalls: -1 } }))).status).toBe(400)
   })
 
+  it('arrête un budget de tokens si le fournisseur ne déclare pas son usage', async () => {
+    await configure()
+    const response = await fetch(`${base}/api/runs`, json({ agentId, prompt: 'bonjour', budget: { maxTotalTokens: 100 } }))
+    expect(response.status).toBe(202)
+    const { runId } = await response.json() as { runId: string }
+    expect(await waitResult(runId, 'failed')).toMatchObject({ error: expect.stringContaining('usage fournisseur indisponible') })
+    expect(complete).toHaveBeenCalledOnce()
+    expect(await (await fetch(`${base}/api/runs/${runId}/usage`)).json()).toMatchObject({
+      reportedTokens: null, completedResponsesWithoutUsableUsage: 1, completeness: 'unknown',
+    })
+    expect((await fetch(`${base}/api/runs`, json({ agentId, prompt: 'bonjour', budget: { maxTotalTokens: Number.MAX_SAFE_INTEGER + 1 } }))).status).toBe(400)
+  })
+
   it('accepts a custom provider model and rejects unknown providers or invalid models', async () => {
     expect((await fetch(`${base}/api/config/model-provider`, json({ apiKey: secret, provider: 'deepseek', model: 'deepseek-reasoner' }))).status).toBe(200)
     expect((await fetch(`${base}/api/config/model-provider`).then((response) => response.json())).model).toBe('deepseek-reasoner')
-    expect((await fetch(`${base}/api/config/model-provider`, json({ provider: 'openai', model: 'gpt-4o-mini' }))).status).toBe(200)
+    expect((await fetch(`${base}/api/config/model-provider`, json({ provider: 'openai', model: 'gpt-4o-mini' }))).status).toBe(400)
+    expect((await fetch(`${base}/api/config/model-provider`, json({ apiKey: 'cle-openai-fictive', provider: 'openai', model: 'gpt-4o-mini' }))).status).toBe(200)
     expect((await fetch(`${base}/api/config/model-provider`).then((response) => response.json())).model).toBe('gpt-4o-mini')
     expect((await fetch(`${base}/api/config/model-provider`, json({ apiKey: secret, provider: 'other' }))).status).toBe(400)
     expect((await fetch(`${base}/api/config/model-provider`, json({ apiKey: secret, provider: 'deepseek', model: '  ' }))).status).toBe(400)
@@ -250,16 +318,16 @@ describe('configuration locale et résultats', () => {
 
   it('bloque une modification pendant une exécution et autorise une nouvelle clé après arrêt', async () => {
     complete.mockImplementationOnce(() => new Promise(() => {}))
-    await configure('clé initiale')
+    await configure('cle-initiale')
     const runId = await start()
     await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
     expect(await result(runId)).toEqual({ runId, status: 'running' })
-    expect((await configure('clé suivante')).status).toBe(409)
+    expect((await configure('cle-suivante')).status).toBe(409)
     expect(makeProvider).toHaveBeenCalledTimes(1)
     expect((await fetch(`${base}/api/runs/${runId}/stop`, { method: 'POST' })).status).toBe(200)
     expect(await waitResult(runId, 'stopped')).toEqual({ runId, status: 'stopped' })
-    expect((await configure('clé suivante')).status).toBe(200)
-    expect(makeProvider).toHaveBeenLastCalledWith('clé suivante', 'openai')
+    expect((await configure('cle-suivante')).status).toBe(200)
+    expect(makeProvider).toHaveBeenLastCalledWith('cle-suivante', 'openai')
     expect(await waitResult(await start(), 'completed')).toMatchObject({ output: 'réponse finale' })
   })
 
@@ -276,7 +344,7 @@ describe('configuration locale et résultats', () => {
     const runId = await start()
     await vi.waitFor(() => expect(runtime.getRunStatus(runId)).toBe('completed'))
     expect(await result(runId)).toEqual({ runId, status: 'running' })
-    expect((await configure('nouvelle clé')).status).toBe(409)
+    expect((await configure('nouvelle-cle')).status).toBe(409)
     release()
     expect(await waitResult(runId, 'completed')).toEqual({ runId, status: 'completed', output: 'réponse finale' })
   })
@@ -302,7 +370,7 @@ describe('configuration locale et résultats', () => {
   }, 20_000)
 
   it('prend en charge une clé initiale et refuse une configuration reliée à un autre runtime', () => {
-    expect(new ConfigurableOpenAIProvider('clé initiale', makeProvider).configured).toBe(true)
+    expect(new ConfigurableOpenAIProvider('cle-initiale', makeProvider).configured).toBe(true)
     expect(new ConfigurableOpenAIProvider('', makeProvider).configured).toBe(false)
     expect(() => createMonitoringServer(runtime, { openAIConfig: new ConfigurableOpenAIProvider() })).toThrow()
   })
@@ -331,6 +399,321 @@ describe('démarrage par défaut', () => {
 })
 
 describe('persistance SQLite', () => {
+  it('expose uniquement les messages disponibles du checkpoint, indépendamment de la possibilité de reprise', async () => {
+    const store = new SqliteRunStore()
+    const runtime = new MonitoringRuntime({ name: 'fake', complete: vi.fn() })
+    const server = createMonitoringServer(runtime, { store })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const absent = crypto.randomUUID()
+      expect((await fetch(`${base}/api/runs/${absent}/checkpoint-messages`)).status).toBe(404)
+      store.saveRun({ runId: absent, status: 'failed' })
+      expect((await fetch(`${base}/api/runs/${absent}/checkpoint-messages`)).status).toBe(404)
+
+      const checkpoint = {
+        agentId: 'old-agent', messages: [{ role: 'user', content: 'hello' }],
+        contextVariables: { privateValue: 'ne-pas-renvoyer' }, maxTurns: 2, remainingTurns: 1,
+        budget: { maxToolCalls: 1 },
+      }
+      for (const status of ['running', 'paused', 'stopped', 'failed', 'completed'] as const) {
+        const runId = crypto.randomUUID()
+        store.saveRun({ runId, status })
+        store.saveCheckpoint(runId, checkpoint)
+        const response = await fetch(`${base}/api/runs/${runId}/checkpoint-messages`)
+        expect(response.status).toBe(200)
+        expect(await response.json()).toEqual({ runId, source: 'checkpoint', complete: false, messages: checkpoint.messages })
+      }
+      const legacy = crypto.randomUUID()
+      store.saveRun({ runId: legacy, status: 'failed' })
+      store.saveCheckpoint(legacy, { ...checkpoint, remainingTurns: undefined } as unknown as typeof checkpoint)
+      expect(await (await fetch(`${base}/api/runs/${legacy}/checkpoint-messages`)).json()).toEqual({
+        runId: legacy, source: 'checkpoint', complete: false, messages: checkpoint.messages,
+      })
+      expect((await fetch(`${base}/api/runs/${legacy}/recover`, { method: 'POST' })).status).toBe(409)
+
+      const corrupt = crypto.randomUUID()
+      store.saveRun({ runId: corrupt, status: 'failed' })
+      store.saveCheckpoint(corrupt, { ...checkpoint, messages: [null] } as unknown as typeof checkpoint)
+      expect((await fetch(`${base}/api/runs/${corrupt}/checkpoint-messages`)).status).toBe(503)
+      vi.spyOn(store, 'getCheckpoint').mockImplementation(() => { throw new Error('détail confidentiel') })
+      const failed = await fetch(`${base}/api/runs/${legacy}/checkpoint-messages`)
+      expect(failed.status).toBe(503)
+      expect(await failed.text()).not.toContain('détail confidentiel')
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+  })
+
+  it('conserve le dernier checkpoint accessible après l’arrêt effectif d’un run', async () => {
+    const store = new SqliteRunStore()
+    const complete = vi.fn<AgentModelProvider['complete']>()
+      .mockResolvedValueOnce({ choices: [{ message: {
+        role: 'assistant', content: null,
+        tool_calls: [{ id: 'tool-1', type: 'function', function: { name: 'work', arguments: '{}' } }],
+      } }] } as never)
+      .mockImplementationOnce(() => new Promise(() => {}))
+    const tool = vi.fn(() => 'tool output')
+    const runtime = new MonitoringRuntime({ name: 'fake', complete })
+    runtime.registerAgent('agent', new Agent({ functions: [{
+      name: 'work', descriptor: { name: 'work', description: 'work', parameters: {} }, func: tool,
+    }] }))
+    const server = createMonitoringServer(runtime, { store })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const started = await fetch(`${base}/api/runs`, { method: 'POST', body: JSON.stringify({ agentId: 'agent', prompt: 'hello' }) })
+      const { runId } = await started.json() as { runId: string }
+      await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2))
+      expect((await fetch(`${base}/api/runs/${runId}/stop`, { method: 'POST' })).status).toBe(200)
+      await vi.waitFor(async () => expect(await (await fetch(`${base}/api/runs/${runId}`)).json()).toMatchObject({ status: 'stopped' }))
+      expect(await (await fetch(`${base}/api/runs/${runId}/checkpoint-messages`)).json()).toEqual({
+        runId, source: 'checkpoint', complete: false,
+        messages: [
+          expect.objectContaining({ role: 'user', content: 'hello' }),
+          expect.objectContaining({ role: 'assistant', tool_calls: [expect.objectContaining({ id: 'tool-1' })] }),
+          expect.objectContaining({ role: 'tool', content: 'tool output' }),
+        ],
+      })
+      expect(tool).toHaveBeenCalledOnce()
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+  })
+
+  it('annule l’écriture de l’historique si le statut final ne peut pas être enregistré', () => {
+    const store = new SqliteRunStore()
+    try {
+      store.saveRun({ runId: 'run', status: 'running' })
+      vi.spyOn(store, 'saveRun').mockImplementation(() => { throw new Error('storage error') })
+      expect(() => store.saveCompletedRun({ runId: 'run', status: 'completed' }, [{ role: 'user', content: 'hello' }])).toThrow()
+      expect(store.getTranscript('run')).toBeUndefined()
+      expect(store.getRun('run')).toEqual({ runId: 'run', status: 'running' })
+    } finally {
+      store.close()
+    }
+  })
+
+  it('conserve le statut même si l’historique ne peut pas être enregistré', async () => {
+    const store = new SqliteRunStore()
+    const provider: AgentModelProvider = {
+      name: 'fake', complete: vi.fn().mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'done' } }] }),
+    }
+    const server = createMonitoringServer(new MonitoringRuntime(provider), { store })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const { id } = await (await fetch(`${base}/api/agents`, {
+        method: 'POST', body: JSON.stringify({ name: 'Test', instructions: 'Répondre' }),
+      })).json() as { id: string }
+      vi.spyOn(store, 'saveCompletedRun').mockImplementation(() => { throw new Error('détail confidentiel') })
+      const { runId } = await (await fetch(`${base}/api/runs`, {
+        method: 'POST', body: JSON.stringify({ agentId: id, prompt: 'bonjour' }),
+      })).json() as { runId: string }
+      await vi.waitFor(() => expect(store.getRun(runId)).toMatchObject({ status: 'completed', output: 'done' }))
+      expect((await fetch(`${base}/api/runs/${runId}/messages`)).status).toBe(404)
+      expect(JSON.stringify(log.mock.calls)).not.toContain('détail confidentiel')
+    } finally {
+      log.mockRestore()
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+  })
+
+  it('refuse la création si la persistance échoue, sans enregistrer un agent fantôme', async () => {
+    const store = new SqliteRunStore()
+    const runtime = new MonitoringRuntime({ name: 'fake', complete: vi.fn() })
+    const server = createMonitoringServer(runtime, { store })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      vi.spyOn(store, 'saveAgent').mockImplementation(() => { throw new Error('secret') })
+      const response = await fetch(`${base}/api/agents`, { method: 'POST', body: JSON.stringify({ name: 'Test', instructions: 'Répondre' }) })
+      expect(response.status).toBe(503)
+      expect(await response.text()).not.toContain('secret')
+      expect(runtime.listAgents()).toEqual([])
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+  })
+
+  it('récupère un checkpoint après redémarrage sans réexécuter le lot et préserve le contexte et l’historique', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-ia-recover-'))
+    const path = join(dir, 'runs.db')
+    const tool = vi.fn(() => new Result({ value: 'lookup result', context_variables: { nested: { value: 42 } } }))
+    const agent = new Agent({ name: 'Tool agent', functions: [{
+      name: 'lookup', descriptor: { name: 'lookup', description: 'Lookup', parameters: {} }, func: tool,
+    }] })
+    const complete = vi.fn<AgentModelProvider['complete']>()
+      .mockResolvedValueOnce({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'lookup', arguments: '{}' } }] } }] } as never)
+      .mockRejectedValueOnce(new Error('provider failed'))
+    let recoveredHistory: unknown
+    complete.mockImplementationOnce(async (request) => {
+      recoveredHistory = structuredClone(request.history)
+      return { choices: [{ message: { role: 'assistant', content: 'recovered' } }] } as never
+    })
+    const provider: AgentModelProvider = { name: 'fake', complete }
+    let store = new SqliteRunStore(path)
+    let runtime = new MonitoringRuntime(provider)
+    runtime.registerAgent('tool-agent', agent)
+    let server = createMonitoringServer(runtime, { store })
+    const start = async () => {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    }
+    const close = async () => {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+    try {
+      let base = await start()
+      const started = await fetch(`${base}/api/runs`, { method: 'POST', body: JSON.stringify({ agentId: 'tool-agent', prompt: 'hello', maxTurns: 4 }) })
+      const { runId } = await started.json() as { runId: string }
+      await vi.waitFor(async () => expect((await (await fetch(`${base}/api/runs/${runId}`)).json()).status).toBe('failed'))
+      expect((await fetch(`${base}/api/runs/${runId}/messages`)).status).toBe(404)
+      expect(tool).toHaveBeenCalledOnce()
+      expect(store.getCheckpoint(runId)).toMatchObject({ agentId: 'tool-agent', maxTurns: 4, remainingTurns: 3 })
+      const expectedCheckpoint = {
+        runId,
+        source: 'checkpoint',
+        complete: false,
+        messages: [
+          expect.objectContaining({ role: 'user', content: 'hello' }),
+          expect.objectContaining({ role: 'assistant', tool_calls: [expect.objectContaining({ id: 'call-1' })] }),
+          expect.objectContaining({ role: 'tool', tool_call_id: 'call-1', content: 'lookup result' }),
+        ],
+      }
+      expect(await (await fetch(`${base}/api/runs/${runId}/checkpoint-messages`)).json()).toEqual(expectedCheckpoint)
+      await close()
+      store = new SqliteRunStore(path)
+      runtime = new MonitoringRuntime(provider)
+      runtime.registerAgent('tool-agent', agent)
+      server = createMonitoringServer(runtime, { store })
+      base = await start()
+      expect(await (await fetch(`${base}/api/runs/${runId}/checkpoint-messages`)).json()).toEqual(expectedCheckpoint)
+      const recovered = await fetch(`${base}/api/runs/${runId}/recover`, { method: 'POST' })
+      expect(recovered.status).toBe(202)
+      const newRun = (await recovered.json() as { runId: string }).runId
+      expect(newRun).not.toBe(runId)
+      await vi.waitFor(async () => expect(await (await fetch(`${base}/api/runs/${newRun}`)).json()).toMatchObject({ status: 'completed', output: 'recovered' }))
+      expect(tool).toHaveBeenCalledOnce()
+      expect(complete.mock.calls[2][0]).toMatchObject({
+        agent, contextVariables: { nested: { value: 42 } },
+      })
+      expect(recoveredHistory).toEqual([
+        expect.objectContaining({ role: 'user', content: 'hello' }),
+        expect.objectContaining({ role: 'assistant', tool_calls: [expect.objectContaining({ id: 'call-1' })] }),
+        expect.objectContaining({ role: 'tool', tool_call_id: 'call-1', content: 'lookup result' }),
+      ])
+      expect(await (await fetch(`${base}/api/runs/${newRun}/messages`)).json()).toEqual({
+        runId: newRun,
+        messages: [
+          expect.objectContaining({ role: 'user', content: 'hello' }),
+          expect.objectContaining({ role: 'assistant', tool_calls: [expect.objectContaining({ id: 'call-1' })] }),
+          expect.objectContaining({ role: 'tool', tool_call_id: 'call-1', content: 'lookup result' }),
+          expect.objectContaining({ role: 'assistant', content: 'recovered' }),
+        ],
+      })
+      expect(store.getCheckpoint(newRun)).toMatchObject({ agentId: 'tool-agent', maxTurns: 4, remainingTurns: 3 })
+    } finally {
+      if (server.listening) await close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuse la reprise si le budget ou les tours restants ne peuvent pas être garantis', async () => {
+    const store = new SqliteRunStore()
+    const complete = vi.fn()
+    const runtime = new MonitoringRuntime({ name: 'fake', complete })
+    runtime.registerAgent('agent', new Agent())
+    const server = createMonitoringServer(runtime, { store })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const checkpoint = { agentId: 'agent', messages: [{ role: 'user', content: 'hello' }], contextVariables: {}, maxTurns: 2, remainingTurns: 1 }
+      for (const [value, message] of [
+        [{ ...checkpoint, budget: { maxToolCalls: 1 } }, 'budget'],
+        [{ ...checkpoint, remainingTurns: 0 }, 'tour'],
+        [{ ...checkpoint, remainingTurns: undefined }, 'checkpoint'],
+      ] as const) {
+        const runId = crypto.randomUUID()
+        store.saveRun({ runId, status: 'failed' })
+        store.saveCheckpoint(runId, value as typeof checkpoint)
+        const response = await fetch(`${base}/api/runs/${runId}/recover`, { method: 'POST' })
+        expect(response.status).toBe(409)
+        expect(await response.text()).toContain(message)
+      }
+      expect(complete).not.toHaveBeenCalled()
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+  })
+
+  it('pagine les exécutions en ordre de création même si leur état change', async () => {
+    const store = new SqliteRunStore()
+    const server = createMonitoringServer(new MonitoringRuntime({ name: 'fake', complete: vi.fn() }), { store })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const ids = Array.from({ length: 3 }, () => crypto.randomUUID())
+      for (const runId of ids) store.saveRun({ runId, status: 'running' })
+      const first = await (await fetch(`${base}/api/runs?limit=2`)).json() as { runs: Array<{ runId: string }>; nextCursor: string | null }
+      expect(first.runs.map((run) => run.runId)).toEqual([ids[2], ids[1]])
+      expect(first.nextCursor).toBe(ids[1])
+      store.saveRun({ runId: ids[0], status: 'completed' })
+      const second = await (await fetch(`${base}/api/runs?limit=2&before=${first.nextCursor}`)).json()
+      expect(second).toEqual({ runs: [{ runId: ids[0], status: 'completed' }], nextCursor: null })
+      expect((await fetch(`${base}/api/runs?limit=0`)).status).toBe(400)
+      expect((await fetch(`${base}/api/runs?before=invalid`)).status).toBe(400)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+  })
+
+  it('ne redonne pas tous les tours lors de la reprise', async () => {
+    const store = new SqliteRunStore()
+    const complete = vi.fn().mockResolvedValue({ choices: [{ message: {
+      role: 'assistant', content: null,
+      tool_calls: [{ id: 'tool', type: 'function', function: { name: 'work', arguments: '{}' } }],
+    } }] })
+    const runtime = new MonitoringRuntime({ name: 'fake', complete })
+    runtime.registerAgent('agent', new Agent())
+    const server = createMonitoringServer(runtime, { store })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const original = crypto.randomUUID()
+      store.saveRecoveryRun({ runId: original, status: 'failed' }, {
+        agentId: 'agent', messages: [{ role: 'user', content: 'hello' }], contextVariables: {}, maxTurns: 3, remainingTurns: 1,
+      })
+      const response = await fetch(`${base}/api/runs/${original}/recover`, { method: 'POST' })
+      expect(response.status).toBe(202)
+      const { runId } = await response.json() as { runId: string }
+      await vi.waitFor(async () => expect(await (await fetch(`${base}/api/runs/${runId}`)).json()).toMatchObject({ status: 'failed', limit: 'turns' }))
+      expect(complete).toHaveBeenCalledOnce()
+      expect(store.getCheckpoint(runId)).toMatchObject({ maxTurns: 1, remainingTurns: 0 })
+      expect((await fetch(`${base}/api/runs/${runId}/recover`, { method: 'POST' })).status).toBe(409)
+      expect(complete).toHaveBeenCalledOnce()
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+  })
+
   it('refuse de lancer une exécution lorsque son enregistrement initial échoue', async () => {
     const store = new SqliteRunStore()
     const complete = vi.fn()
@@ -401,6 +784,21 @@ describe('persistance SQLite', () => {
       server = createMonitoringServer(new MonitoringRuntime(provider), { store })
       base = await startServer()
       expect(await (await fetch(`${base}/api/runs/${runId}`)).json()).toEqual({ runId, status: 'completed', output: 'résultat enregistré' })
+      expect(await (await fetch(`${base}/api/runs/${runId}/messages`)).json()).toEqual({
+        runId,
+        messages: [
+          { role: 'user', content: 'bonjour' },
+          expect.objectContaining({ role: 'assistant', content: 'résultat enregistré' }),
+        ],
+      })
+      expect(await (await fetch(`${base}/api/runs?limit=3`)).json()).toEqual({
+        runs: [
+          { runId: pausedId, status: 'failed', error: 'Exécution interrompue par un redémarrage.' },
+          { runId: interruptedId, status: 'failed', error: 'Exécution interrompue par un redémarrage.' },
+          { runId, status: 'completed', output: 'résultat enregistré' },
+        ],
+        nextCursor: null,
+      })
       expect(await (await fetch(`${base}/api/events?runId=${runId}`)).json()).toEqual(eventsBefore)
       expect(await (await fetch(`${base}/api/events?runId=${runId}&limit=1`)).json()).toEqual(eventsBefore.slice(0, 1))
       for (const id of [interruptedId, pausedId]) {
@@ -408,7 +806,7 @@ describe('persistance SQLite', () => {
           runId: id, status: 'failed', error: 'Exécution interrompue par un redémarrage.',
         })
       }
-      expect(await (await fetch(`${base}/api/agents`)).json()).toEqual([])
+      expect(await (await fetch(`${base}/api/agents`)).json()).toEqual([expect.objectContaining({ id: agentId, name: 'Test', model: 'gpt-4o' })])
     } finally {
       if (server.listening) await closeServer()
       rmSync(dir, { recursive: true, force: true })

@@ -14,6 +14,14 @@ export class BudgetExceededError extends Error {
   }
 }
 
+/** A token budget cannot be enforced without valid usage for each successful response. */
+export class BudgetUsageUnavailableError extends Error {
+  constructor() {
+    super('Token usage unavailable for token-budgeted run')
+    this.name = 'BudgetUsageUnavailableError'
+  }
+}
+
 export class BudgetTracker {
   private readonly startedAt = Date.now()
   private tokens = 0
@@ -23,13 +31,19 @@ export class BudgetTracker {
   constructor(private readonly budget: RunBudget = {}) {
     for (const [key, value] of Object.entries(budget)) {
       const min = key === 'maxHandoffs' || key === 'maxToolCalls' ? 0 : 1
-      if (value !== undefined && (!Number.isInteger(value) || value < min)) {
+      if (value !== undefined && (!Number.isSafeInteger(value) || value < min)) {
         throw new Error(`${key} must be an integer >= ${min}`)
       }
     }
   }
 
-  addTokens(input = 0, output = 0): void {
+  addTokens(input?: number, output?: number): void {
+    if (typeof input !== 'number' || typeof output !== 'number' ||
+        !Number.isSafeInteger(input) || !Number.isSafeInteger(output) || input < 0 || output < 0 ||
+        !Number.isSafeInteger(this.tokens + input + output)) {
+      if (this.budget.maxTotalTokens !== undefined) throw new BudgetUsageUnavailableError()
+      return
+    }
     this.tokens += input + output
   }
 
