@@ -490,20 +490,25 @@ export function createMonitoringServer(
         sendJson(response, 409, { error: 'Cette exécution ne possède pas de checkpoint récupérable.' })
         return
       }
-      if (checkpoint.budget && Object.keys(checkpoint.budget).length > 0) {
+      const hasBudget = checkpoint.budget !== undefined && Object.keys(checkpoint.budget).length > 0
+      if (hasBudget) {
         if (!checkpoint.recoverySafe || !checkpoint.budgetConsumption || checkpoint.checkpointedAt === undefined || checkpoint.eventSequence === undefined) {
           sendJson(response, 409, { error: 'La reprise avec budget est indisponible : les consommations du checkpoint ne sont pas vérifiables.' })
           return
         }
-        try {
-          if (store.hasUnsafeActivityAfterCheckpoint(recovery[1], checkpoint.eventSequence)) {
-            sendJson(response, 409, { error: 'La reprise avec budget est refusée : une activité a eu lieu après le checkpoint.' })
-            return
-          }
-        } catch {
-          sendJson(response, 503, { error: 'Vérification du checkpoint impossible.' })
+      }
+      if (checkpoint.recoverySafe !== true || checkpoint.eventSequence === undefined) {
+        sendJson(response, 409, { error: 'La reprise est refusée : la sécurité du checkpoint n’est pas vérifiable.' })
+        return
+      }
+      try {
+        if (store.hasUnsafeActivityAfterCheckpoint(recovery[1], checkpoint.eventSequence)) {
+          sendJson(response, 409, { error: 'La reprise est refusée : une activité a eu lieu après le checkpoint.' })
           return
         }
+      } catch {
+        sendJson(response, 503, { error: 'Vérification du checkpoint impossible.' })
+        return
       }
       if (checkpoint.remainingTurns === 0) {
         sendJson(response, 409, { error: 'Aucun tour ne reste pour reprendre cette exécution.' })

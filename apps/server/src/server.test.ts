@@ -560,7 +560,7 @@ describe('persistance SQLite', () => {
     }
   })
 
-  it('récupère un checkpoint après redémarrage sans réexécuter le lot et préserve le contexte et l’historique', async () => {
+  it('refuse de reprendre après une activité incertaine et préserve le checkpoint consultable', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'agent-ia-recover-'))
     const path = join(dir, 'runs.db')
     const tool = vi.fn(() => new Result({ value: 'lookup result', context_variables: { nested: { value: 42 } } }))
@@ -616,29 +616,11 @@ describe('persistance SQLite', () => {
       base = await start()
       expect(await (await fetch(`${base}/api/runs/${runId}/checkpoint-messages`)).json()).toEqual(expectedCheckpoint)
       const recovered = await fetch(`${base}/api/runs/${runId}/recover`, { method: 'POST' })
-      expect(recovered.status).toBe(202)
-      const newRun = (await recovered.json() as { runId: string }).runId
-      expect(newRun).not.toBe(runId)
-      await vi.waitFor(async () => expect(await (await fetch(`${base}/api/runs/${newRun}`)).json()).toMatchObject({ status: 'completed', output: 'recovered' }))
+      expect(recovered.status).toBe(409)
+      expect(await recovered.text()).toContain('sécurité du checkpoint')
       expect(tool).toHaveBeenCalledOnce()
-      expect(complete.mock.calls[2][0]).toMatchObject({
-        agent, contextVariables: { nested: { value: 42 } },
-      })
-      expect(recoveredHistory).toEqual([
-        expect.objectContaining({ role: 'user', content: 'hello' }),
-        expect.objectContaining({ role: 'assistant', tool_calls: [expect.objectContaining({ id: 'call-1' })] }),
-        expect.objectContaining({ role: 'tool', tool_call_id: 'call-1', content: 'lookup result' }),
-      ])
-      expect(await (await fetch(`${base}/api/runs/${newRun}/messages`)).json()).toEqual({
-        runId: newRun,
-        messages: [
-          expect.objectContaining({ role: 'user', content: 'hello' }),
-          expect.objectContaining({ role: 'assistant', tool_calls: [expect.objectContaining({ id: 'call-1' })] }),
-          expect.objectContaining({ role: 'tool', tool_call_id: 'call-1', content: 'lookup result' }),
-          expect.objectContaining({ role: 'assistant', content: 'recovered' }),
-        ],
-      })
-      expect(store.getCheckpoint(newRun)).toMatchObject({ agentId: 'tool-agent', maxTurns: 4, remainingTurns: 3 })
+      expect(complete).toHaveBeenCalledTimes(2)
+      expect(recoveredHistory).toBeUndefined()
     } finally {
       if (server.listening) await close()
       rmSync(dir, { recursive: true, force: true })
@@ -696,6 +678,69 @@ describe('persistance SQLite', () => {
       expect(response.status).toBe(409)
       expect(await response.text()).toContain('après le checkpoint')
       expect(complete).not.toHaveBeenCalled()
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+  })
+
+  it('refuse aussi la reprise sans budget si la sécurité du checkpoint est incertaine', async () => {
+    const store = new SqliteRunStore()
+    const complete = vi.fn()
+    const runtime = new MonitoringRuntime({ name: 'fake', complete })
+    runtime.registerAgent('agent', new Agent())
+    const server = createMonitoringServer(runtime, { store })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const checkpoint = {
+        agentId: 'agent', messages: [{ role: 'user', content: 'hello' }], contextVariables: {},
+        maxTurns: 2, remainingTurns: 1,
+      }
+      const unsafeMarkerRun = crypto.randomUUID()
+      store.saveRun({ runId: unsafeMarkerRun, status: 'failed' })
+      store.saveCheckpoint(unsafeMarkerRun, checkpoint)
+      store.markCheckpointUnsafe(unsafeMarkerRun)
+
+      const unsafeEventRun = crypto.randomUUID()
+      store.saveRun({ runId: unsafeEventRun, status: 'failed' })
+      store.saveCheckpoint(unsafeEventRun, checkpoint)
+      store.appendEvent({ id: crypto.randomUUID(), runId: unsafeEventRun, agentId: 'agent', type: 'tool.started', timestamp: new Date().toISOString() })
+
+      for (const runId of [unsafeMarkerRun, unsafeEventRun]) {
+        const response = await fetch(`${base}/api/runs/${runId}/recover`, { method: 'POST' })
+        expect(response.status).toBe(409)
+      }
+      expect(complete).not.toHaveBeenCalled()
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+  })
+
+  it('permet une reprise sans budget depuis un checkpoint encore sûr', async () => {
+    const store = new SqliteRunStore()
+    const complete = vi.fn().mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'continued' } }] })
+    const runtime = new MonitoringRuntime({ name: 'fake', complete })
+    runtime.registerAgent('agent', new Agent())
+    const server = createMonitoringServer(runtime, { store })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const original = crypto.randomUUID()
+      store.saveRun({ runId: original, status: 'failed' })
+      store.saveCheckpoint(original, {
+        agentId: 'agent', messages: [{ role: 'user', content: 'hello' }], contextVariables: {},
+        maxTurns: 2, remainingTurns: 1,
+      })
+
+      const response = await fetch(`${base}/api/runs/${original}/recover`, { method: 'POST' })
+      expect(response.status).toBe(202)
+      const { runId } = await response.json() as { runId: string }
+      await vi.waitFor(async () => expect(await (await fetch(`${base}/api/runs/${runId}`)).json()).toMatchObject({ status: 'completed', output: 'continued' }))
+      expect(complete).toHaveBeenCalledOnce()
     } finally {
       server.closeAllConnections()
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
