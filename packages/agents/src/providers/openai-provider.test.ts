@@ -56,6 +56,16 @@ describe('OpenAIProvider', () => {
     })).rejects.toThrow('OpenAI returned an empty completion')
   })
 
+  it('disables SDK retries for a budgeted provider request', async () => {
+    const create = vi.fn().mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'ok' } }] })
+    const client = { chat: { completions: { create } } } as unknown as OpenAI
+    const signal = new AbortController().signal
+    await new OpenAIProvider(client).complete({
+      agent: new Agent(), messages: [], contextVariables: {}, signal, disableProviderRetries: true,
+    })
+    expect(create).toHaveBeenCalledWith(expect.anything(), { signal, maxRetries: 0 })
+  })
+
   it('rejects unsupported tool calls instead of silently discarding them', async () => {
     const client = {
       chat: { completions: { create: vi.fn().mockResolvedValue({

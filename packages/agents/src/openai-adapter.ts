@@ -26,6 +26,7 @@ export interface CompletionRequestOptions {
   stream?: boolean
   debug?: boolean
   signal?: AbortSignal
+  disableProviderRetries?: boolean
 }
 
 /** Build an OpenAI chat-completions payload without mutating agent descriptors or history. */
@@ -46,13 +47,14 @@ export function buildCompletionRequest(options: CompletionRequestOptions): ChatC
     { role: 'system', content: instructions },
     ...history.map((message): ChatCompletionMessageParam => {
       if (message.role === 'assistant') {
-        const normalized = { ...message } as typeof message & { sender?: unknown }
-        delete normalized.sender
+        const assistant = message as typeof message & { reasoning_content?: unknown }
         return {
-          ...normalized,
+          role: 'assistant',
+          ...('content' in message ? { content: message.content } : {}),
           ...(message.tool_calls ? {
             tool_calls: message.tool_calls.map((call) => ({ ...call, type: call.type ?? 'function' })),
           } : {}),
+          ...('reasoning_content' in assistant ? { reasoning_content: assistant.reasoning_content } : {}),
         } as ChatCompletionMessageParam
       }
       if (message.role === 'tool') {
@@ -82,7 +84,7 @@ export function buildCompletionRequest(options: CompletionRequestOptions): ChatC
     stream,
   }
 
-  if (tools.length > 0) request.parallel_tool_calls = agent.parallel_tool_calls
+  if (tools.length > 0 && agent.parallel_tool_calls === false) request.parallel_tool_calls = false
 
   // Do not log prompts or context: both may contain sensitive user data.
   logDebugMessage(debug, 'Prepared OpenAI chat completion request', {
@@ -113,11 +115,11 @@ export function requestCompletion(
     return client.chat.completions.create({
       ...request,
       stream: true,
-    } as ChatCompletionCreateParamsStreaming, { signal: options.signal }) as Promise<Awaited<ReturnType<OpenAI['chat']['completions']['create']>>>
+    } as ChatCompletionCreateParamsStreaming, { signal: options.signal, ...(options.disableProviderRetries ? { maxRetries: 0 } : {}) }) as Promise<Awaited<ReturnType<OpenAI['chat']['completions']['create']>>>
   }
 
   return client.chat.completions.create({
     ...request,
     stream: false,
-  } as ChatCompletionCreateParamsNonStreaming, { signal: options.signal }) as Promise<Awaited<ReturnType<OpenAI['chat']['completions']['create']>>>
+  } as ChatCompletionCreateParamsNonStreaming, { signal: options.signal, ...(options.disableProviderRetries ? { maxRetries: 0 } : {}) }) as Promise<Awaited<ReturnType<OpenAI['chat']['completions']['create']>>>
 }

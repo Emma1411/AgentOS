@@ -51,6 +51,8 @@ export interface ModelRequest {
   contextVariables: Record<string, unknown>
   modelOverride?: string
   signal: AbortSignal
+  /** Request that the provider disable automatic retries when usage cannot be reconciled. */
+  disableProviderRetries?: boolean
 }
 
 export interface ModelResult {
@@ -61,6 +63,13 @@ export interface ModelResult {
 
 export interface ModelProvider {
   complete(request: ModelRequest): Promise<ModelResult>
+}
+
+export interface RunCheckpoint {
+  agent: Agent
+  messages: RuntimeMessage[]
+  contextVariables: Record<string, unknown>
+  remainingTurns: number
 }
 
 export interface RunOptions {
@@ -76,6 +85,7 @@ export interface RunOptions {
   maxRetries?: number
   budget?: RunBudget
   signal?: AbortSignal
+  onCheckpoint?: (checkpoint: RunCheckpoint) => void | Promise<void>
 }
 
 export interface RunResult {
@@ -235,7 +245,6 @@ export class AgentRuntime {
         this.publish(runId, 'model.requested', activeAgent.name, undefined, { turn: turn + 1 })
         const modelStartedAt = Date.now()
         const completion = await this.completeWithRetry(runId, options, activeAgent, history, contextVariables, control, turn)
-        tracker.addTokens(completion.usage?.promptTokens, completion.usage?.completionTokens)
         await this.waitUntilRunning(control)
         this.throwIfAborted(control.controller.signal)
         this.publish(runId, 'model.completed', activeAgent.name, Date.now() - modelStartedAt, {
@@ -243,6 +252,8 @@ export class AgentRuntime {
           ...(completion.usage?.completionTokens === undefined ? {} : { outputTokens: completion.usage.completionTokens }),
           ...(completion.model === undefined ? {} : { model: completion.model }),
         })
+
+        tracker.addTokens(completion.usage?.promptTokens, completion.usage?.completionTokens)
 
         const assistantMessage: RuntimeMessage = { ...completion.message, role: 'assistant', sender: activeAgent.name }
         history.push(assistantMessage)
@@ -262,7 +273,9 @@ export class AgentRuntime {
           this.publish(runId, 'tool.started', turnAgent.name, undefined, { toolName })
           const toolStartedAt = Date.now()
           const tool = turnAgent.functions.find((item: AgentFunction) => item.name === toolName)
-          const result = executeToolCalls([toolCall], tool ? [tool] : [], contextVariables, options.debug)
+          const result = await this.awaitWithAbort(executeToolCalls([toolCall], tool ? [tool] : [], contextVariables, options.debug), control.controller.signal)
+          await this.waitUntilRunning(control)
+          this.throwIfAborted(control.controller.signal)
           history.push(...result.messages as RuntimeMessage[])
           this.mergeContext(contextVariables, result.context_variables)
           this.publish(runId, result.messages[0]?.content?.startsWith('Error:') ? 'tool.failed' : 'tool.completed', turnAgent.name, Date.now() - toolStartedAt, { toolName })
@@ -273,6 +286,15 @@ export class AgentRuntime {
             this.publish(runId, 'agent.handoff', activeAgent.name, undefined, { from: previousAgent.name, to: activeAgent.name })
             this.publish(runId, 'agent.started', activeAgent.name)
           }
+        }
+        this.throwIfAborted(control.controller.signal)
+        if (options.onCheckpoint) {
+          await options.onCheckpoint({
+            agent: activeAgent,
+            messages: structuredClone(history),
+            contextVariables: structuredClone(contextVariables),
+            remainingTurns: maxTurns - turn - 1,
+          })
         }
       }
 
@@ -353,6 +375,7 @@ export class AgentRuntime {
           contextVariables,
           modelOverride: options.modelOverride,
           signal: requestController.signal,
+          ...(options.budget?.maxTotalTokens === undefined ? {} : { disableProviderRetries: true }),
         }), requestController.signal)
         this.throwIfAborted(control.controller.signal)
         return result
@@ -361,7 +384,7 @@ export class AgentRuntime {
         if (requestController.signal.aborted && options.timeoutMs !== undefined) {
           throw new Error('Model request timed out')
         }
-        if (attempt >= retries) throw error
+        if (options.budget?.maxTotalTokens !== undefined || attempt >= retries) throw error
         this.publish(runId, 'model.retry', agent.name, undefined, { turn: turn + 1, attempt: attempt + 1 })
         await this.awaitWithAbort(new Promise<void>((resolve) => setTimeout(resolve, Math.min(250 * 2 ** attempt, 2_000))), control.controller.signal)
       } finally {

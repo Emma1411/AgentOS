@@ -55,6 +55,7 @@ export interface AgentModelProvider {
     contextVariables: Record<string, unknown>
     signal: AbortSignal
     modelOverride?: string
+    disableProviderRetries?: boolean
   }): Promise<ChatCompletion>
 }
 
@@ -134,6 +135,17 @@ export interface AgentRunOptions {
   maxRetries?: number
   budget?: RunBudget
   signal?: AbortSignal
+  onCheckpoint?: (checkpoint: AgentRunCheckpoint) => void | Promise<void>
+}
+
+export interface AgentRunCheckpoint {
+  agentId: string
+  messages: RuntimeMessage[]
+  contextVariables: Record<string, unknown>
+  maxTurns: number
+  remainingTurns: number
+  budget?: RunBudget
+  modelOverride?: string
 }
 
 export interface RuntimeRunResult extends Response {
@@ -263,17 +275,18 @@ export class MonitoringRuntime {
             contextVariables: request.contextVariables,
             modelOverride: request.modelOverride,
             signal: request.signal,
+            ...(request.disableProviderRetries ? { disableProviderRetries: true } : {}),
           })
           const message = completion.choices[0]?.message
           if (!message) throw new Error('Model provider returned an empty completion')
           if (message.tool_calls?.some((call) => call.type !== 'function')) {
             throw new Error('Unsupported tool call type')
           }
-          const usage = completion.usage && {
-            input: completion.usage.prompt_tokens,
-            output: completion.usage.completion_tokens,
-            total: completion.usage.total_tokens,
-          }
+          const providerUsage = completion.usage
+          const usage = providerUsage && [providerUsage.prompt_tokens, providerUsage.completion_tokens, providerUsage.total_tokens]
+            .every((value) => Number.isSafeInteger(value) && value >= 0)
+            ? { input: providerUsage.prompt_tokens, output: providerUsage.completion_tokens, total: providerUsage.total_tokens }
+            : undefined
           if (!request.signal.aborted) {
             control.pendingUsage.push(usage)
             if (usage) {
@@ -305,6 +318,18 @@ export class MonitoringRuntime {
         maxRetries: options.maxRetries,
         budget: options.budget,
         signal: options.signal,
+        onCheckpoint: options.onCheckpoint && ((checkpoint) => {
+          this.setActiveAgent(control, checkpoint.agent)
+          return options.onCheckpoint!({
+            agentId: control.activeAgentId,
+            messages: checkpoint.messages,
+            contextVariables: checkpoint.contextVariables,
+            maxTurns: options.maxTurns ?? 8,
+            remainingTurns: checkpoint.remainingTurns,
+            ...(options.budget ? { budget: { ...options.budget } } : {}),
+            ...(options.modelOverride ? { modelOverride: options.modelOverride } : {}),
+          })
+        }),
       }
       const handle = runtime.start(runOptions)
       control.handle = handle
@@ -429,6 +454,7 @@ export class OpenAIModelProvider implements AgentModelProvider {
       contextVariables: options.contextVariables,
       modelOverride: options.modelOverride,
       signal: options.signal,
+      ...(options.disableProviderRetries ? { disableProviderRetries: true } : {}),
     })
     return completion as ChatCompletion
   }

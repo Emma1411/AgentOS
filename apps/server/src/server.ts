@@ -1,25 +1,27 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { Agent, BudgetExceededError, MonitoringRuntime, createOpenAIClient, OpenAIModelProvider, type AgentModelProvider, type BudgetLimit, type InMemoryRuntimeEventStore, type MonitoringRuntimeEvent, type RunBudget } from '@agent-ia/agents'
+import { Agent, BudgetExceededError, BudgetUsageUnavailableError, MonitoringRuntime, createOpenAIClient, OpenAIModelProvider, type AgentMemoryStore, type AgentModelProvider, type AgentRunCheckpoint, type AgentRunOptions, type InMemoryRuntimeEventStore, type MonitoringRuntimeEvent, type RunBudget } from '@agent-ia/agents'
 import type { AddressInfo } from 'node:net'
 import { pathToFileURL } from 'node:url'
+import { SqliteRunStore, serializeMemoryValue, validMemoryIdentifier, type StoredRun } from './run-store.js'
+import { PROVIDERS, isProviderId, listModels, publicProviders, validKey, type ModelProviderId } from './providers.js'
+import { SystemCredentialStore, type CredentialStore } from './credential-store.js'
 
 const MAX_BODY_BYTES = 16_384
-const MAX_KEY_BYTES = 4_096
 const MAX_FINISHED_RUNS = 100
-export type ModelProviderId = 'openai' | 'deepseek'
-const DEFAULT_MODELS: Record<ModelProviderId, string> = { openai: 'gpt-4o', deepseek: 'deepseek-chat' }
+export type { ModelProviderId } from './providers.js'
+const DEFAULT_MODELS: Record<ModelProviderId, string> = { openai: PROVIDERS.openai.defaultModel, deepseek: PROVIDERS.deepseek.defaultModel }
 export interface ModelProviderConfiguration {
   apiKey: string
   provider: ModelProviderId
   model: string
 }
 
-type RunResult = { runId: string; status: 'running' | 'paused' | 'completed' | 'failed' | 'stopped'; output?: string; error?: string; limit?: BudgetLimit }
+type RunResult = StoredRun
 
-/** Credentials stay in process memory; validity is checked by the selected provider on use. */
+/** Credentials are isolated per provider; the optional vault persists them outside SQLite. */
 export class ConfigurableOpenAIProvider implements AgentModelProvider {
-  private provider?: AgentModelProvider
-  private apiKey?: string
+  private readonly providers = new Map<ModelProviderId, AgentModelProvider>()
+  private readonly keys = new Map<ModelProviderId, string>()
   private selectedProvider: ModelProviderId = 'openai'
   private selectedModel = DEFAULT_MODELS.openai
   private activeRuns = 0
@@ -29,28 +31,46 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
     private readonly createProvider: (key: string, provider: ModelProviderId) => AgentModelProvider = (key, provider) =>
       new OpenAIModelProvider(createOpenAIClient(key, provider === 'deepseek' ? 'https://api.deepseek.com' : undefined)),
     initialSettings?: { provider?: ModelProviderId; model?: string },
+    private readonly credentials?: CredentialStore,
   ) {
     if (initialSettings?.provider === 'deepseek') this.selectedProvider = 'deepseek'
     this.selectedModel = initialSettings?.model?.trim() || DEFAULT_MODELS[this.selectedProvider]
-    if (validKey(initialKey)) this.provider = this.createProvider(initialKey, this.selectedProvider)
-    if (validKey(initialKey)) this.apiKey = initialKey
+    if (validKey(initialKey)) {
+      this.providers.set(this.selectedProvider, this.createProvider(initialKey, this.selectedProvider))
+      this.keys.set(this.selectedProvider, initialKey)
+    }
   }
 
   get name(): string { return this.selectedProvider }
-  get configured(): boolean { return this.provider !== undefined }
+  get configured(): boolean { return this.hasProvider(this.selectedProvider) }
   get model(): string { return this.selectedModel }
 
   publicConfiguration(): { configured: boolean; provider: ModelProviderId; model: string } {
     return { configured: this.configured, provider: this.selectedProvider, model: this.selectedModel }
   }
 
+  restoreSelection(provider: ModelProviderId, model: string): void {
+    this.selectedProvider = provider
+    this.selectedModel = model
+  }
+
+  keyFor(provider: ModelProviderId): string | undefined {
+    return this.keys.get(provider) ?? this.credentials?.get(provider)
+  }
+
+  hasProvider(provider: ModelProviderId): boolean {
+    try { return this.providers.has(provider) || validKey(this.keyFor(provider)) }
+    catch { return false }
+  }
+
   configure(configuration: Omit<ModelProviderConfiguration, 'apiKey'> & { apiKey?: string }): boolean {
     if (this.activeRuns > 0) return false
-    const apiKey = configuration.apiKey ?? this.apiKey
+    const apiKey = configuration.apiKey ?? this.keyFor(configuration.provider)
     if (!validKey(apiKey)) throw new Error('API key is required')
     const nextProvider = this.createProvider(apiKey, configuration.provider)
-    this.provider = nextProvider
-    this.apiKey = apiKey
+    if (configuration.apiKey !== undefined) this.credentials?.set(configuration.provider, apiKey)
+    this.providers.set(configuration.provider, nextProvider)
+    this.keys.set(configuration.provider, apiKey)
     this.selectedProvider = configuration.provider
     this.selectedModel = configuration.model.trim()
     return true
@@ -60,25 +80,64 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
     return this.configure({ apiKey: key, provider: this.selectedProvider, model: this.selectedModel })
   }
 
+  removeKey(provider: ModelProviderId): boolean {
+    if (this.activeRuns > 0) return false
+    this.credentials?.delete(provider)
+    this.keys.delete(provider)
+    this.providers.delete(provider)
+    return true
+  }
+
   beginRun(): void { this.activeRuns += 1 }
   endRun(): void { this.activeRuns -= 1 }
 
   complete(options: Parameters<AgentModelProvider['complete']>[0]): ReturnType<AgentModelProvider['complete']> {
-    if (!this.provider) return Promise.reject(new Error('Provider not configured'))
-    return this.provider.complete(options)
+    const configuredId = (options.agent as Agent & { providerId?: unknown }).providerId
+    const providerId = isProviderId(configuredId) ? configuredId : this.selectedProvider
+    let provider = this.providers.get(providerId)
+    if (!provider) {
+      let key: string | undefined
+      try { key = this.keyFor(providerId) } catch { return Promise.reject(new Error('Credential store unavailable')) }
+      if (!validKey(key)) return Promise.reject(new Error('Provider not configured'))
+      provider = this.createProvider(key, providerId)
+      this.providers.set(providerId, provider)
+    }
+    return provider.complete(options)
   }
 }
 
 export function createMonitoringServer(
-  runtime: MonitoringRuntime = createRuntime(),
-  options: { openAIConfig?: ConfigurableOpenAIProvider } = {},
+  providedRuntime?: MonitoringRuntime,
+  options: { openAIConfig?: ConfigurableOpenAIProvider; store?: SqliteRunStore; modelFetch?: typeof fetch } = {},
 ) {
+  const store = options.store ?? new SqliteRunStore()
+  const runtime = providedRuntime ?? createRuntime(undefined, store)
   const config = options.openAIConfig ?? (runtime.provider instanceof ConfigurableOpenAIProvider ? runtime.provider : undefined)
   if (config && runtime.provider !== config) throw new Error('Le fournisseur configurable doit être celui du runtime.')
   const results = new Map<string, RunResult>()
   const finished = new Map<string, true>()
+  let serverClosed = false
+  store.markInterrupted()
+  const savedProvider = store.getProviderSettings()
+  if (config && savedProvider && isProviderId(savedProvider.provider) && typeof savedProvider.model === 'string' && savedProvider.model.trim()) {
+    config.restoreSelection(savedProvider.provider, savedProvider.model)
+  }
+  for (const saved of store.listAgents()) {
+    if (!runtime.getAgent(saved.id)) {
+      const agent = new Agent({
+        name: saved.name,
+        instructions: saved.instructions,
+        model: saved.model,
+      })
+      if (isProviderId(saved.provider)) Object.assign(agent, { providerId: saved.provider })
+      runtime.registerAgent(saved.id, agent)
+    }
+  }
+  const unsubscribe = runtime.eventStore.subscribe((event) => {
+    try { store.appendEvent(safeEvent(event)) } catch { console.error('Événement non enregistré.') }
+  })
 
-  const finish = (result: RunResult): void => {
+  const finish = (result: RunResult, messages?: unknown[]): void => {
     results.set(result.runId, result)
     finished.set(result.runId, true)
     if (finished.size > MAX_FINISHED_RUNS) {
@@ -89,9 +148,42 @@ export function createMonitoringServer(
       }
     }
     config?.endRun()
+    if (!serverClosed) {
+      try {
+        if (result.status === 'completed' && messages) store.saveCompletedRun(result, messages)
+        else store.saveRun(result)
+      } catch {
+        console.error('Historique ou résultat non enregistré.')
+        // A missing transcript must not prevent recording the final run status.
+        try { store.saveRun(result) } catch { console.error('Exécution non enregistrée.') }
+      }
+    }
   }
 
-  return createServer(async (request, response) => {
+  const launch = (runId: string, runOptions: Omit<AgentRunOptions, 'runId' | 'onCheckpoint'>): void => {
+    results.set(runId, { runId, status: 'running' })
+    config?.beginRun()
+    void runtime.run({
+      ...runOptions,
+      runId,
+      onCheckpoint: (checkpoint) => store.saveCheckpoint(runId, checkpoint),
+    }).then((result) => {
+      const last: unknown = result.messages.at(-1)
+      const output = result.status === 'completed' && isRecord(last) && last.role === 'assistant' && typeof last.content === 'string' && (!Array.isArray(last.tool_calls) || last.tool_calls.length === 0)
+        ? last.content : undefined
+      finish({ runId, status: result.status, ...(output === undefined ? {} : { output }) },
+        result.status === 'completed' ? [...runOptions.messages, ...result.messages] : undefined)
+    }, (error: unknown) => {
+      finish({
+        runId,
+        status: 'failed',
+        error: safeError(error),
+        ...(error instanceof BudgetExceededError ? { limit: error.limit } : {}),
+      })
+    })
+  }
+
+  const server = createServer(async (request, response) => {
     setCommonHeaders(response)
     const host = request.headers.host ?? ''
     const origin = request.headers.origin
@@ -111,6 +203,88 @@ export function createMonitoringServer(
       return
     }
 
+    if (url.pathname === '/api/memory' && ['GET', 'PUT', 'DELETE'].includes(request.method ?? '')) {
+      const scope = url.searchParams.get('scope') ?? ''
+      const key = url.searchParams.get('key') ?? ''
+      if (!validMemoryIdentifier(scope) || !validMemoryIdentifier(key) ||
+          url.searchParams.getAll('scope').length !== 1 || url.searchParams.getAll('key').length !== 1) {
+        sendJson(response, 400, { error: 'Portée ou clé mémoire invalide.' })
+        return
+      }
+      if (request.method === 'GET') {
+        try {
+          const value = await runtime.memory.get(scope, key)
+          if (value === undefined) sendJson(response, 404, { error: 'Entrée mémoire introuvable.' })
+          else sendJson(response, 200, { scope, key, value })
+        } catch {
+          sendJson(response, 503, { error: 'Mémoire indisponible.' })
+        }
+        return
+      }
+      if (!/^application\/json\s*(?:;|$)/i.test(request.headers['content-type'] ?? '')) {
+        sendJson(response, 415, { error: 'Le type de contenu doit être application/json.' })
+        return
+      }
+      if (request.method === 'DELETE') {
+        try {
+          await runtime.memory.delete(scope, key)
+          response.writeHead(204).end()
+        } catch {
+          sendJson(response, 503, { error: 'Suppression de la mémoire impossible.' })
+        }
+        return
+      }
+      const body = await readJson(request, response)
+      if (!body) return
+      try {
+        if (!Object.hasOwn(body, 'value') || Object.keys(body).length !== 1) throw new Error('Invalid memory body')
+        serializeMemoryValue(body.value)
+      } catch {
+        sendJson(response, 400, { error: 'Valeur mémoire invalide ou trop volumineuse.' })
+        return
+      }
+      try {
+        await runtime.memory.set(scope, key, body.value)
+        sendJson(response, 200, { scope, key })
+      } catch {
+        sendJson(response, 503, { error: 'Enregistrement de la mémoire impossible.' })
+      }
+      return
+    }
+
+    if (request.method === 'GET' && url.pathname === '/api/providers') {
+      sendJson(response, 200, publicProviders().map((provider) => ({
+        ...provider,
+        configured: config?.hasProvider(provider.id) ?? false,
+      })))
+      return
+    }
+
+    if (request.method === 'POST' && url.pathname === '/api/config/models') {
+      if (!/^application\/json\s*(?:;|$)/i.test(request.headers['content-type'] ?? '')) {
+        sendJson(response, 415, { error: 'Le type de contenu doit être application/json.' })
+        return
+      }
+      const body = await readJson(request, response)
+      if (!body) return
+      if (!isProviderId(body.provider)) {
+        sendJson(response, 400, { error: 'Choisissez un fournisseur et fournissez sa clé API.' })
+        return
+      }
+      try {
+        const apiKey = body.apiKey ?? config?.keyFor(body.provider)
+        if (!validKey(apiKey)) {
+          sendJson(response, 400, { error: 'Choisissez un fournisseur et fournissez sa clé API.' })
+          return
+        }
+        const models = await listModels(body.provider, apiKey, options.modelFetch)
+        sendJson(response, 200, { models })
+      } catch {
+        sendJson(response, 502, { error: 'Liste des modèles indisponible. Vérifiez la clé et réessayez.' })
+      }
+      return
+    }
+
     if (config && (url.pathname === '/api/config/openai-key' || url.pathname === '/api/config/model-provider')) {
       if (request.method === 'GET') {
         sendJson(response, 200, config.publicConfiguration())
@@ -123,26 +297,40 @@ export function createMonitoringServer(
         }
         const body = await readJson(request, response)
         if (!body) return
-        const provider = body.provider ?? 'openai'
+        const provider = body.provider ?? (url.pathname === '/api/config/openai-key' ? 'openai' : undefined)
         const model = body.model ?? DEFAULT_MODELS[provider as ModelProviderId]
-        if ((body.apiKey !== undefined && !validKey(body.apiKey)) || (provider !== 'openai' && provider !== 'deepseek') || typeof model !== 'string' || !model.trim() || model.trim().length > 120 || /[\r\n]/.test(model)) {
+        if ((body.apiKey !== undefined && !validKey(body.apiKey)) || !isProviderId(provider) || typeof model !== 'string' || !/^[\x21-\x7e]{1,120}$/.test(model.trim())) {
           sendJson(response, 400, { error: 'Le fournisseur, la clé ou le modèle est invalide.' })
           return
         }
         try {
-          const previous = config.publicConfiguration()
           if (!config.configure({ ...(body.apiKey === undefined ? {} : { apiKey: body.apiKey as string }), provider, model: model.trim() })) {
             sendJson(response, 409, { error: 'La clé ne peut pas être modifiée pendant une exécution.' })
             return
           }
-          for (const entry of runtime.listAgents()) {
-            if (entry.agent.model === previous.model) entry.agent.model = model.trim()
-          }
+          store.saveProviderSettings({ provider, model: model.trim() })
         } catch {
-          sendJson(response, 400, { error: 'Impossible de configurer le fournisseur.' })
+          sendJson(response, 400, { error: 'Impossible de configurer le fournisseur ou son coffre de clés.' })
           return
         }
         sendJson(response, 200, { configured: true })
+        return
+      }
+      if (request.method === 'DELETE') {
+        const provider = url.searchParams.get('provider')
+        if (!isProviderId(provider)) {
+          sendJson(response, 400, { error: 'Fournisseur invalide.' })
+          return
+        }
+        try {
+          if (!config.removeKey(provider)) {
+            sendJson(response, 409, { error: 'La clé ne peut pas être supprimée pendant une exécution.' })
+            return
+          }
+          sendJson(response, 200, { configured: false })
+        } catch {
+          sendJson(response, 503, { error: 'Suppression de la clé impossible.' })
+        }
         return
       }
     }
@@ -152,6 +340,7 @@ export function createMonitoringServer(
         id,
         name: agent.name,
         model: agent.model,
+        provider: (agent as Agent & { providerId?: ModelProviderId }).providerId ?? config?.name,
         status,
         updatedAt,
       })))
@@ -161,7 +350,7 @@ export function createMonitoringServer(
     if (request.method === 'POST' && url.pathname === '/api/agents') {
       const body = await readJson(request, response)
       if (!body) return
-      const { name, instructions, model } = body
+      const { name, instructions, model, provider } = body
       if (typeof name !== 'string' || name.trim().length < 1 || name.length > 80) {
         sendJson(response, 400, { error: 'Le nom doit contenir entre 1 et 80 caractères.' })
         return
@@ -174,16 +363,33 @@ export function createMonitoringServer(
         sendJson(response, 400, { error: 'Le modèle est invalide.' })
         return
       }
+      if (provider !== undefined && !isProviderId(provider)) {
+        sendJson(response, 400, { error: 'Le fournisseur est invalide.' })
+        return
+      }
       const id = crypto.randomUUID()
-      const entry = runtime.registerAgent(id, new Agent({ name: name.trim(), instructions: instructions.trim(), model: model ?? config?.model }))
-      sendJson(response, 201, { id: entry.id, name: entry.agent.name, model: entry.agent.model, status: entry.status })
+      const selectedProvider = provider ?? config?.name
+      const agent = new Agent({ name: name.trim(), instructions: instructions.trim(), model: model ?? (config && selectedProvider === config.name ? config.model : isProviderId(selectedProvider) ? DEFAULT_MODELS[selectedProvider] : undefined) })
+      if (isProviderId(selectedProvider)) Object.assign(agent, { providerId: selectedProvider })
+      try {
+        store.saveAgent({ id, name: agent.name, instructions: instructions.trim(), model: agent.model, ...(isProviderId(selectedProvider) ? { provider: selectedProvider } : {}) })
+      } catch {
+        sendJson(response, 503, { error: 'Enregistrement de l’agent impossible.' })
+        return
+      }
+      const entry = runtime.registerAgent(id, agent)
+      sendJson(response, 201, { id: entry.id, name: entry.agent.name, model: entry.agent.model, provider: selectedProvider, status: entry.status })
       return
     }
 
     if (request.method === 'GET' && url.pathname === '/api/events') {
       const limitValue = Number(url.searchParams.get('limit') ?? 100)
       const limit = Number.isFinite(limitValue) ? Math.min(Math.max(1, Math.floor(limitValue)), 500) : 100
-      sendJson(response, 200, runtime.eventStore.list({ runId: url.searchParams.get('runId') ?? undefined, limit }).map(safeEvent))
+      try {
+        sendJson(response, 200, store.listEvents(url.searchParams.get('runId') ?? undefined, limit))
+      } catch {
+        sendJson(response, 503, { error: 'Historique des événements indisponible.' })
+      }
       return
     }
 
@@ -209,42 +415,160 @@ export function createMonitoringServer(
         sendJson(response, 400, { error: 'Le budget d’exécution est invalide.' })
         return
       }
-      if (config && !config.configured) {
-        sendJson(response, 503, { error: 'Configurez une clé OpenAI avant de lancer une exécution.' })
+      const agentProvider = (runtime.getAgent(agentId)?.agent as (Agent & { providerId?: unknown }) | undefined)?.providerId
+      if (config && !(isProviderId(agentProvider) ? config.hasProvider(agentProvider) : config.configured)) {
+        sendJson(response, 503, { error: 'Configurez une clé de fournisseur avant de lancer une exécution.' })
         return
       }
       const runId = crypto.randomUUID()
       const boundedMaxTurns = typeof maxTurns === 'number' && Number.isFinite(maxTurns)
         ? Math.min(Math.max(1, Math.floor(maxTurns)), 12)
         : 8
-      results.set(runId, { runId, status: 'running' })
-      config?.beginRun()
-      void runtime.run({
+      try {
+        store.saveRun({ runId, status: 'running' })
+      } catch {
+        sendJson(response, 503, { error: 'Enregistrement de l’exécution impossible.' })
+        return
+      }
+      launch(runId, {
         agentId,
-        runId,
         messages: [{ role: 'user', content: prompt.trim() }],
         maxTurns: boundedMaxTurns,
         ...(budget ? { budget } : {}),
-      }).then((result) => {
-        const last: unknown = result.messages.at(-1)
-        const output = result.status === 'completed' && isRecord(last) && last.role === 'assistant' && typeof last.content === 'string' && (!Array.isArray(last.tool_calls) || last.tool_calls.length === 0)
-          ? last.content : undefined
-        finish({ runId, status: result.status, ...(output === undefined ? {} : { output }) })
-      }, (error: unknown) => {
-        finish({
-          runId,
-          status: 'failed',
-          error: safeError(error),
-          ...(error instanceof BudgetExceededError ? { limit: error.limit } : {}),
-        })
       })
       sendJson(response, 202, { runId, status: 'running' })
       return
     }
 
+    if (request.method === 'GET' && url.pathname === '/api/runs') {
+      const rawLimit = url.searchParams.get('limit')
+      const limit = rawLimit === null ? 50 : Number(rawLimit)
+      const before = url.searchParams.get('before') ?? undefined
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100 ||
+          (before !== undefined && !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(before))) {
+        sendJson(response, 400, { error: 'Paramètres de pagination invalides.' })
+        return
+      }
+      try {
+        const page = store.listRuns(limit + 1, before)
+        const hasMore = page.length > limit
+        const runs = page.slice(0, limit).map((run) => run.status === 'running' && runtime.getRunStatus(run.runId) === 'paused'
+          ? { ...run, status: 'paused' as const } : run)
+        sendJson(response, 200, { runs, nextCursor: hasMore ? runs.at(-1)?.runId : null })
+      } catch {
+        sendJson(response, 503, { error: 'Historique des exécutions indisponible.' })
+      }
+      return
+    }
+
+    const recovery = url.pathname.match(/^\/api\/runs\/([a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})\/recover$/i)
+    if (request.method === 'POST' && recovery) {
+      let original: RunResult | undefined
+      let checkpoint: AgentRunCheckpoint | undefined
+      try {
+        original = results.get(recovery[1]) ?? store.getRun(recovery[1])
+        checkpoint = store.getCheckpoint(recovery[1])
+      } catch {
+        sendJson(response, 503, { error: 'Checkpoint indisponible.' })
+        return
+      }
+      if (!original) {
+        sendJson(response, 404, { error: 'Exécution introuvable.' })
+        return
+      }
+      if (!['failed', 'stopped'].includes(original.status) || !isValidCheckpoint(checkpoint)) {
+        sendJson(response, 409, { error: 'Cette exécution ne possède pas de checkpoint récupérable.' })
+        return
+      }
+      if (checkpoint.budget && Object.keys(checkpoint.budget).length > 0) {
+        sendJson(response, 409, { error: 'La reprise avec budget est indisponible tant que les consommations ne sont pas persistées.' })
+        return
+      }
+      if (checkpoint.remainingTurns === 0) {
+        sendJson(response, 409, { error: 'Aucun tour ne reste pour reprendre cette exécution.' })
+        return
+      }
+      if (!runtime.getAgent(checkpoint.agentId)) {
+        sendJson(response, 409, { error: 'L’agent du checkpoint doit être enregistré avant la reprise.' })
+        return
+      }
+      const recoveryProvider = (runtime.getAgent(checkpoint.agentId)?.agent as (Agent & { providerId?: unknown }) | undefined)?.providerId
+      if (config && !(isProviderId(recoveryProvider) ? config.hasProvider(recoveryProvider) : config.configured)) {
+        sendJson(response, 503, { error: 'Configurez une clé de fournisseur avant de lancer une exécution.' })
+        return
+      }
+      const runId = crypto.randomUUID()
+      try {
+        store.saveRecoveryRun({ runId, status: 'running' }, checkpoint)
+      } catch {
+        sendJson(response, 503, { error: 'Enregistrement de l’exécution impossible.' })
+        return
+      }
+      launch(runId, {
+        agentId: checkpoint.agentId,
+        messages: checkpoint.messages as AgentRunOptions['messages'],
+        contextVariables: checkpoint.contextVariables,
+        maxTurns: checkpoint.remainingTurns,
+        budget: checkpoint.budget,
+        modelOverride: checkpoint.modelOverride,
+      })
+      sendJson(response, 202, { runId, status: 'running' })
+      return
+    }
+
+    const usageLookup = url.pathname.match(/^\/api\/runs\/([a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})\/usage$/i)
+    if (request.method === 'GET' && usageLookup) {
+      try {
+        const runId = usageLookup[1]
+        if (!(results.get(runId) ?? store.getRun(runId))) sendJson(response, 404, { error: 'Exécution introuvable.' })
+        else sendJson(response, 200, store.getObservedUsage(runId))
+      } catch {
+        sendJson(response, 503, { error: 'Consommation indisponible.' })
+      }
+      return
+    }
+
+    const checkpointMessages = url.pathname.match(/^\/api\/runs\/([a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})\/checkpoint-messages$/i)
+    if (request.method === 'GET' && checkpointMessages) {
+      try {
+        const runId = checkpointMessages[1]
+        const run = results.get(runId) ?? store.getRun(runId)
+        const checkpoint: unknown = run ? store.getCheckpoint(runId) : undefined
+        if (!run || checkpoint === undefined) {
+          sendJson(response, 404, { error: 'Messages du checkpoint indisponibles.' })
+        } else if (!isRecord(checkpoint) || !Array.isArray(checkpoint.messages) ||
+          !checkpoint.messages.every((message: unknown) => isRecord(message) && typeof message.role === 'string')) {
+          sendJson(response, 503, { error: 'Messages du checkpoint indisponibles.' })
+        } else {
+          sendJson(response, 200, { runId, source: 'checkpoint', complete: false, messages: checkpoint.messages })
+        }
+      } catch {
+        sendJson(response, 503, { error: 'Messages du checkpoint indisponibles.' })
+      }
+      return
+    }
+
+    const transcriptLookup = url.pathname.match(/^\/api\/runs\/([a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})\/messages$/i)
+    if (request.method === 'GET' && transcriptLookup) {
+      try {
+        const transcript = store.getTranscript(transcriptLookup[1])
+        if (!transcript) sendJson(response, 404, { error: 'Historique des messages indisponible.' })
+        else sendJson(response, 200, transcript)
+      } catch {
+        sendJson(response, 503, { error: 'Historique des messages indisponible.' })
+      }
+      return
+    }
+
     const runLookup = url.pathname.match(/^\/api\/runs\/([a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})$/i)
     if (request.method === 'GET' && runLookup) {
-      const result = results.get(runLookup[1])
+      let result: RunResult | undefined
+      try {
+        result = results.get(runLookup[1]) ?? store.getRun(runLookup[1])
+      } catch {
+        sendJson(response, 503, { error: 'Historique des exécutions indisponible.' })
+        return
+      }
       if (!result) {
         sendJson(response, 404, { error: 'Exécution introuvable.' })
       } else if (result.status === 'running') {
@@ -273,6 +597,12 @@ export function createMonitoringServer(
 
     sendJson(response, 404, { error: 'Route introuvable.' })
   })
+  server.once('close', () => {
+    serverClosed = true
+    unsubscribe()
+    if (!options.store) store.close()
+  })
+  return server
 }
 
 function setCommonHeaders(response: ServerResponse): void {
@@ -285,12 +615,9 @@ function sendJson(response: ServerResponse, statusCode: number, body: unknown): 
   response.writeHead(statusCode).end(JSON.stringify(body))
 }
 
-function validKey(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0 && !/[\r\n]/.test(value) && Buffer.byteLength(value, 'utf8') <= MAX_KEY_BYTES
-}
-
 function safeError(error: unknown): string {
   if (error instanceof BudgetExceededError) return `La limite d’exécution « ${error.limit} » a été atteinte.`
+  if (error instanceof BudgetUsageUnavailableError) return 'Budget de tokens : usage fournisseur indisponible ou invalide ; exécution interrompue.'
   if (isRecord(error)) {
     const status = error.status
     if (status === 401) return 'Le fournisseur a refusé l’authentification (401). Vérifiez la configuration.'
@@ -317,11 +644,21 @@ function parseRunBudget(value: unknown): RunBudget | null {
   for (const [key, min] of Object.entries(allowed)) {
     const candidate = value[key]
     if (candidate === undefined) continue
-    if (typeof candidate !== 'number' || !Number.isInteger(candidate) || candidate < min) return null
+    if (typeof candidate !== 'number' || !Number.isSafeInteger(candidate) || candidate < min) return null
     parsed[key as keyof RunBudget] = candidate
   }
   if (Object.keys(value).some((key) => !Object.hasOwn(allowed, key))) return null
   return parsed
+}
+
+function isValidCheckpoint(value: unknown): value is AgentRunCheckpoint {
+  if (!isRecord(value) || typeof value.agentId !== 'string' || !value.agentId.trim() ||
+      !Array.isArray(value.messages) || !value.messages.every((message: unknown) => isRecord(message) && typeof message.role === 'string') ||
+      !isRecord(value.contextVariables) || typeof value.maxTurns !== 'number' || !Number.isInteger(value.maxTurns) || value.maxTurns < 1 || value.maxTurns > 12 ||
+      typeof value.remainingTurns !== 'number' || !Number.isInteger(value.remainingTurns) || value.remainingTurns < 0 || value.remainingTurns >= value.maxTurns ||
+      (value.budget !== undefined && parseRunBudget(value.budget) === null) ||
+      (value.modelOverride !== undefined && (typeof value.modelOverride !== 'string' || !value.modelOverride.trim() || value.modelOverride.length > 120))) return false
+  return true
 }
 
 function safeEvent(event: MonitoringRuntimeEvent): MonitoringRuntimeEvent {
@@ -383,16 +720,19 @@ export async function listenOnLoopback(server = createMonitoringServer()): Promi
   return server.address() as AddressInfo
 }
 
-function createRuntime(): MonitoringRuntime {
+function createRuntime(credentials?: CredentialStore, memory?: AgentMemoryStore): MonitoringRuntime {
   const provider = process.env.MODEL_PROVIDER === 'deepseek' ? 'deepseek' : 'openai'
-  return new MonitoringRuntime(new ConfigurableOpenAIProvider(process.env.OPENAI_API_KEY, undefined, {
+  return new MonitoringRuntime(new ConfigurableOpenAIProvider(process.env.LLM_API_KEY ?? (provider === 'openai' ? process.env.OPENAI_API_KEY : undefined), undefined, {
     provider,
     model: process.env.MODEL_NAME || DEFAULT_MODELS[provider],
-  }))
+  }, credentials), undefined, memory)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  void listenOnLoopback().then((address) => {
+  const store = new SqliteRunStore(process.env.DB_PATH ?? 'agent-ia.db')
+  const server = createMonitoringServer(createRuntime(new SystemCredentialStore(), store), { store })
+  server.once('close', () => store.close())
+  void listenOnLoopback(server).then((address) => {
     console.info(`Agent IA Monitor disponible sur http://127.0.0.1:${address.port}`)
   }).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : 'Impossible de démarrer le serveur.')

@@ -3,7 +3,8 @@
  * Upstream commit: b3016b4b813d4336948b503bf8179635f75293c7.
  * Copyright 2024 Plurality AI; licensed under Apache-2.0.
  * This extraction adds malformed JSON/tool-call handling, avoids logging user
- * arguments and results, validates context variables, and safely merges results.
+ * arguments and results, validates context variables, safely merges results,
+ * and awaits asynchronous tool functions.
  * Upstream: https://github.com/pluralityai/agents
  */
 /* eslint-disable @typescript-eslint/no-explicit-any -- Preserve compatibility with upstream messages and context values. */
@@ -21,12 +22,12 @@ export interface AgentToolCall {
 const unsafeKeys = new Set(['__proto__', 'prototype', 'constructor'])
 
 /** Execute model-requested tools and return their messages, context updates, and optional handoff agent. */
-export function executeToolCalls(
+export async function executeToolCalls(
   toolCalls: readonly AgentToolCall[],
   functions: readonly AgentFunction[],
   contextVariables: Record<string, any>,
   debug = false,
-): Response {
+): Promise<Response> {
   const functionMap = new Map(functions.map((agentFunction) => [agentFunction.name, agentFunction]))
   const response = new Response({ messages: [], context_variables: {} })
 
@@ -69,7 +70,7 @@ export function executeToolCalls(
     }
 
     try {
-      const result = normalizeFunctionResult(agentFunction.func(validatedArguments))
+      const result = normalizeFunctionResult(await agentFunction.func(validatedArguments))
       appendToolMessage(response, toolCall.id, name, result.value)
       mergeContextVariables(response.context_variables, result.context_variables)
       if (result.agent) response.agent = result.agent

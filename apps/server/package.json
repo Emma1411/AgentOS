@@ -12,7 +12,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@agent-ia/agents": "0.1.0"
+    "@agent-ia/agents": "0.1.0",
+    "@napi-rs/keyring": "^2.1.3"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
