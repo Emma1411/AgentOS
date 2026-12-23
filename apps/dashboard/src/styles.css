@@ -83,6 +83,7 @@ button.danger { color: #ffb6b6; border-color: #ee88884d; }
 .event-list time { white-space: nowrap; }
 .empty-state { min-height: 100px; color: var(--muted); font-size: 12px; }
 .provider-setup { border-color: #9c8cff52; }
+.provider-warning { margin: 14px 0 0; color: #e4cda2; font-size: 12px; line-height: 1.6; }
 .provider-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .provider-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
 button.text-button { padding: 2px 4px; color: #c5baff; background: transparent; text-decoration: underline; }

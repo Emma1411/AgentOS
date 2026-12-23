@@ -16,7 +16,7 @@ export class OpenAIProvider implements ModelProvider {
     })
     const completion = await this.client.chat.completions.create(
       { ...payload, stream: false },
-      { signal: request.signal },
+      { signal: request.signal, ...(request.disableProviderRetries ? { maxRetries: 0 } : {}) },
     )
     const choice = completion.choices[0]
     if (!choice) throw new Error('OpenAI returned an empty completion')
