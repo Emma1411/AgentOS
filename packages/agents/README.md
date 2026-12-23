@@ -8,9 +8,11 @@ Les premiers incréments ont repris les types, les utilitaires et l’exécution
 
 Le runtime est indépendant du fournisseur via `ModelProvider`. `OpenAIProvider` est l’adaptateur disponible. `AgentRuntime.start()` exécute les tours bornés, appelle les outils et gère les transferts `Agent`/`Result`. Un run peut être mis en pause, repris ou annulé ; les appels modèle disposent de timeouts et de retries configurables. Les tests utilisent des providers et clients simulés.
 
-Le serveur expérimental utilise séparément `MonitoringRuntime`, dont le contrat de fournisseur et les contrôles diffèrent de `AgentRuntime`. Ces deux implémentations ne partagent pas leurs exécutions et devront être unifiées ultérieurement.
+Le serveur utilise `MonitoringRuntime` comme façade de registre et de supervision au-dessus du même moteur `AgentRuntime` : il n’existe plus de seconde boucle d’exécution. La façade conserve son contrat de fournisseur historique `AgentModelProvider`, adapté au contrat générique `ModelProvider`, ainsi que les commandes pause, reprise et arrêt. Un arrêt renvoie les messages déjà produits ; une annulation par signal externe rejette la promesse. Les identifiants de runs de la façade ne peuvent pas être réutilisés pendant la vie du processus.
 
 Les événements de cycle de vie, modèle, outils et usage des tokens sont envoyés à `RuntimeEventSink`. `InMemoryEventStore` permet de les consulter et de s’y abonner en local. Il est **volatile et limité au processus** : il ne remplace ni une base persistante, ni une file de tâches, ni un serveur d’événements pour le front.
+
+La façade possède son propre registre, sa mémoire et son store d’événements en mémoire. Les instances séparées ne partagent pas leur état. Le suivi des statuts de runs est également conservé en mémoire et n’est pas limité en taille ; ce runtime expérimental n’est pas adapté en l’état à un serveur durable à fort trafic.
 
 ## À construire ensuite
 

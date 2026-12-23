@@ -1,4 +1,5 @@
 import OpenAI from 'openai'
+import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions'
 import { describe, expect, it, vi } from 'vitest'
 import { Agent, type AgentFunction } from './types.js'
 import { buildCompletionRequest, requestCompletion } from './openai-adapter.js'
@@ -77,6 +78,18 @@ describe('buildCompletionRequest', () => {
     expect(request.model).toBe('gpt-4o')
     expect(request.tools).toBeUndefined()
     expect(request.parallel_tool_calls).toBeUndefined()
+  })
+
+  it('converts runtime tool history into valid OpenAI message shapes', () => {
+    const history = [
+      { role: 'assistant', content: null, sender: 'Agent', tool_calls: [{ id: 'one', function: { name: 'search', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'one', tool_name: 'search', content: 'result' },
+    ] as unknown as ChatCompletionMessageParam[]
+    const request = buildCompletionRequest({ agent: new Agent(), history })
+    expect(request.messages.slice(1)).toEqual([
+      { role: 'assistant', content: null, tool_calls: [{ id: 'one', type: 'function', function: { name: 'search', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'one', content: 'result' },
+    ])
   })
 
   it('logs only safe request metadata when debug mode is enabled', () => {

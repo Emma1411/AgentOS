@@ -193,4 +193,17 @@ describe('AgentRuntime', () => {
     await expect(handle.promise).rejects.toThrow('Model request timed out')
     expect(handle.status).toBe('failed')
   })
+
+  it('cancels a paused run when the external signal aborts', async () => {
+    let resolveCompletion!: (result: ModelResult) => void
+    const complete = vi.fn(() => new Promise<ModelResult>((resolve) => { resolveCompletion = resolve }))
+    const controller = new AbortController()
+    const handle = new AgentRuntime({ complete }).start({ agent: new Agent(), messages: [], signal: controller.signal })
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce())
+    handle.pause()
+    resolveCompletion({ message: { role: 'assistant', content: 'not yet processed' } })
+    controller.abort(new Error('external stop'))
+    await expect(handle.promise).rejects.toThrow('external stop')
+    expect(handle.status).toBe('cancelled')
+  })
 })

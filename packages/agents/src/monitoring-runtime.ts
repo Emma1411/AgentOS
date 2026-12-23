@@ -8,21 +8,32 @@ import OpenAI from 'openai'
 import type { ChatCompletion, ChatCompletionMessageParam } from 'openai/resources/chat/completions'
 import { Agent, Response } from './types.js'
 import { requestCompletion } from './openai-adapter.js'
-import { executeToolCalls } from './tool-executor.js'
+import {
+  AgentRuntime,
+  type ModelProvider,
+  type RunHandle,
+  type RunOptions,
+  type RuntimeEvent as EngineEvent,
+  type RuntimeMessage,
+} from './runtime.js'
 
 export type RuntimeAgentStatus = 'idle' | 'running' | 'paused' | 'completed' | 'failed' | 'stopped'
 export type RuntimeEventType =
   | 'run.started'
   | 'agent.started'
   | 'model.requested'
+  | 'model.completed'
+  | 'model.retry'
   | 'tool.started'
   | 'tool.completed'
+  | 'tool.failed'
   | 'agent.handoff'
   | 'run.paused'
   | 'run.resumed'
   | 'run.completed'
   | 'run.failed'
   | 'run.stopped'
+  | 'run.cancelled'
 
 export interface RuntimeEvent {
   id: string
@@ -42,6 +53,7 @@ export interface AgentModelProvider {
     history: ChatCompletionMessageParam[]
     contextVariables: Record<string, unknown>
     signal: AbortSignal
+    modelOverride?: string
   }): Promise<ChatCompletion>
 }
 
@@ -117,6 +129,9 @@ export interface AgentRunOptions {
   executeTools?: boolean
   debug?: boolean
   runId?: string
+  timeoutMs?: number
+  maxRetries?: number
+  signal?: AbortSignal
 }
 
 export interface RuntimeRunResult extends Response {
@@ -126,10 +141,18 @@ export interface RuntimeRunResult extends Response {
 }
 
 interface RunControl {
-  paused: boolean
-  stopped: boolean
-  waiters: Array<() => void>
-  abortController: AbortController
+  handle?: RunHandle
+  initialEntry: RuntimeAgentEntry
+  activeAgent: Agent
+  activeAgentId: string
+  agentIds: Map<Agent, string>
+  entries: Map<string, RuntimeAgentEntry>
+  status: RuntimeAgentStatus
+  stopRequested: boolean
+  pendingPause: boolean
+  signal?: AbortSignal
+  usage: RuntimeRunResult['usage']
+  pendingUsage: Array<RuntimeRunResult['usage'] | undefined>
 }
 
 /**
@@ -174,29 +197,30 @@ export class MonitoringRuntime {
 
   pauseRun(runId: string): boolean {
     const control = this.controls.get(runId)
-    if (!control || control.stopped || control.paused) return false
-    control.paused = true
-    this.runStatus.set(runId, 'paused')
-    this.emit(runId, '', 'run.paused')
+    if (!control || control.status !== 'running' || control.pendingPause || control.stopRequested || control.signal?.aborted) return false
+    if (control.handle) control.handle.pause()
+    else control.pendingPause = true
     return true
   }
 
   resumeRun(runId: string): boolean {
     const control = this.controls.get(runId)
-    if (!control || control.stopped || !control.paused) return false
-    control.paused = false
-    this.runStatus.set(runId, 'running')
-    this.emit(runId, '', 'run.resumed')
-    for (const wake of control.waiters.splice(0)) wake()
+    if (!control || control.stopRequested || control.signal?.aborted) return false
+    if (control.pendingPause) {
+      control.pendingPause = false
+      return true
+    }
+    if (control.status !== 'paused' || !control.handle) return false
+    control.handle.resume()
     return true
   }
 
   stopRun(runId: string): boolean {
     const control = this.controls.get(runId)
-    if (!control || control.stopped) return false
-    control.stopped = true
-    control.abortController.abort(new Error('Run stopped'))
-    for (const wake of control.waiters.splice(0)) wake()
+    if (!control || control.stopRequested || control.signal?.aborted || control.status === 'completed' || control.status === 'failed' || control.status === 'stopped') return false
+    control.stopRequested = true
+    control.pendingPause = false
+    control.handle?.cancel('Run stopped')
     return true
   }
 
@@ -205,145 +229,187 @@ export class MonitoringRuntime {
     if (!entry) throw new Error(`Agent not found: ${options.agentId}`)
 
     const runId = options.runId ?? crypto.randomUUID()
-    if (this.controls.has(runId)) throw new Error(`Run already active: ${runId}`)
-    const control: RunControl = { paused: false, stopped: false, waiters: [], abortController: new AbortController() }
+    if (this.runStatus.has(runId)) throw new Error(`Run id already used: ${runId}`)
+    const control: RunControl = {
+      initialEntry: entry,
+      activeAgent: entry.agent,
+      activeAgentId: entry.id,
+      agentIds: new Map([[entry.agent, entry.id]]),
+      entries: new Map([[entry.id, entry]]),
+      status: 'running',
+      stopRequested: false,
+      pendingPause: false,
+      signal: options.signal,
+      usage: { input: 0, output: 0, total: 0 },
+      pendingUsage: [],
+    }
     this.controls.set(runId, control)
     this.runStatus.set(runId, 'running')
-    entry.status = 'running'
-    entry.updatedAt = new Date().toISOString()
-    const contextVariables = { ...(options.contextVariables ?? {}) }
-    const history = structuredClone(options.messages)
-    const initialHistoryLength = history.length
-    const usage = { input: 0, output: 0, total: 0 }
-    const runStartedAt = Date.now()
-    let activeEntry = entry
-    let turn = 0
-
-    this.emit(runId, entry.id, 'run.started')
-    this.emit(runId, entry.id, 'agent.started')
+    this.refreshEntry(entry, 'running')
 
     try {
-      while (turn < Math.max(1, options.maxTurns ?? 8) && !control.stopped) {
-        await this.waitUntilRunnable(control)
-        if (control.stopped) break
-        turn += 1
-
-        this.emit(runId, activeEntry.id, 'model.requested', {
-          turn,
-          model: options.modelOverride ?? activeEntry.agent.model,
-        })
-        const completion = await this.provider.complete({
-          agent: activeEntry.agent,
-          history,
-          contextVariables,
-          signal: control.abortController.signal,
-        })
-        await this.waitUntilRunnable(control)
-        if (control.stopped) break
-        this.addUsage(usage, completion.usage)
-
-        const message = completion.choices[0]?.message
-        if (!message) throw new Error('Model provider returned an empty completion')
-        history.push(message)
-
-        if (message.tool_calls?.some((call) => !('function' in call))) {
-          throw new Error('Unsupported tool call type')
-        }
-        const calls = (message.tool_calls ?? []).filter((call) => 'function' in call)
-        if (calls.length === 0 || options.executeTools === false) break
-
-        for (const call of calls) this.emit(runId, activeEntry.id, 'tool.started', { tool: call.function.name })
-        const toolResponse = executeToolCalls(calls, activeEntry.agent.functions, contextVariables, options.debug)
-        history.push(...toolResponse.messages)
-        Object.assign(contextVariables, toolResponse.context_variables)
-        for (const call of calls) this.emit(runId, activeEntry.id, 'tool.completed', { tool: call.function.name })
-
-        if (toolResponse.agent) {
-          const nextEntry = [...this.agents.values()].find((candidate) => candidate.agent === toolResponse.agent)
-          if (nextEntry) {
-            const previousAgentId = activeEntry.id
-            activeEntry = nextEntry
-            entry.status = 'idle'
-            activeEntry.status = 'running'
-            this.emit(runId, activeEntry.id, 'agent.handoff', { fromAgentId: previousAgentId })
-            this.emit(runId, activeEntry.id, 'agent.started')
+      const provider: ModelProvider = {
+        complete: async (request) => {
+          this.setActiveAgent(control, request.agent)
+          // Legacy providers may only inspect agent.model; do not mutate the registered agent.
+          const providerAgent: Agent = request.modelOverride
+            ? Object.assign(Object.create(Object.getPrototypeOf(request.agent)) as Agent, request.agent, { model: request.modelOverride })
+            : request.agent
+          const completion = await this.provider.complete({
+            agent: providerAgent,
+            history: request.messages as unknown as ChatCompletionMessageParam[],
+            contextVariables: request.contextVariables,
+            modelOverride: request.modelOverride,
+            signal: request.signal,
+          })
+          const message = completion.choices[0]?.message
+          if (!message) throw new Error('Model provider returned an empty completion')
+          if (message.tool_calls?.some((call) => call.type !== 'function')) {
+            throw new Error('Unsupported tool call type')
           }
-        }
+          const usage = completion.usage && {
+            input: completion.usage.prompt_tokens,
+            output: completion.usage.completion_tokens,
+            total: completion.usage.total_tokens,
+          }
+          if (!request.signal.aborted) {
+            control.pendingUsage.push(usage)
+            if (usage) {
+              control.usage.input += usage.input
+              control.usage.output += usage.output
+              control.usage.total += usage.total
+            }
+          }
+          return {
+            message: message as unknown as RuntimeMessage,
+            usage: usage && { promptTokens: usage.input, completionTokens: usage.output },
+            model: completion.model,
+          }
+        },
       }
-
-      const status = control.stopped ? 'stopped' : 'completed'
-      entry.status = status
-      entry.updatedAt = new Date().toISOString()
-      activeEntry.status = status
-      activeEntry.updatedAt = entry.updatedAt
-      this.runStatus.set(runId, status)
-      this.emit(runId, activeEntry.id, control.stopped ? 'run.stopped' : 'run.completed', {
-        turns: turn,
-        durationMs: Date.now() - runStartedAt,
-        inputTokens: usage.input,
-        outputTokens: usage.output,
-        totalTokens: usage.total,
+      const runtime = new AgentRuntime(provider, {
+        publish: (event) => this.forwardEvent(runId, control, event),
       })
-
-      return {
-        ...new Response({
-          messages: history.slice(initialHistoryLength),
-          agent: activeEntry.agent,
-          context_variables: contextVariables,
-        }),
+      const runOptions: RunOptions = {
         runId,
-        status,
-        usage,
+        agent: entry.agent,
+        messages: options.messages as unknown as RuntimeMessage[],
+        contextVariables: options.contextVariables,
+        modelOverride: options.modelOverride,
+        maxTurns: options.maxTurns,
+        executeTools: options.executeTools,
+        debug: options.debug,
+        timeoutMs: options.timeoutMs,
+        maxRetries: options.maxRetries,
+        signal: options.signal,
       }
+      const handle = runtime.start(runOptions)
+      control.handle = handle
+      if (control.stopRequested) handle.cancel('Run stopped')
+      else if (control.pendingPause && !options.signal?.aborted) {
+        control.pendingPause = false
+        handle.pause()
+      }
+      const result = await handle.promise
+      return { ...result.response, runId, status: 'completed', usage: { ...control.usage } }
     } catch (error) {
-      entry.status = control.stopped ? 'stopped' : 'failed'
-      entry.updatedAt = new Date().toISOString()
-      activeEntry.status = entry.status
-      activeEntry.updatedAt = entry.updatedAt
-      this.runStatus.set(runId, entry.status)
-      if (control.stopped) {
-        this.emit(runId, activeEntry.id, 'run.stopped')
+      if (control.stopRequested && control.handle?.status === 'cancelled') {
         return {
-          ...new Response({ messages: history.slice(initialHistoryLength), agent: activeEntry.agent, context_variables: contextVariables }),
+          ...control.handle.snapshot(),
           runId,
           status: 'stopped',
-          usage,
+          usage: { ...control.usage },
         }
       }
-      this.emit(runId, activeEntry.id, 'run.failed', { error: error instanceof Error ? error.name : 'Error' })
+      if (control.status !== 'failed' && control.status !== 'stopped') {
+        this.setRunStatus(runId, control, 'failed')
+      }
       throw error
     } finally {
       this.controls.delete(runId)
     }
   }
 
-  private async waitUntilRunnable(control: RunControl): Promise<void> {
-    while (control.paused && !control.stopped) {
-      await new Promise<void>((resolve) => control.waiters.push(resolve))
+  private setActiveAgent(control: RunControl, agent: Agent): void {
+    if (agent === control.activeAgent) return
+    const previous = control.entries.get(control.activeAgentId)
+    let id = control.agentIds.get(agent)
+    if (!id) {
+      const entry = [...this.agents.values()].find((candidate) => candidate.agent === agent)
+      if (entry) {
+        id = entry.id
+        control.entries.set(id, entry)
+      } else {
+        do { id = crypto.randomUUID() } while (this.agents.has(id) || control.entries.has(id))
+      }
+      control.agentIds.set(agent, id)
+    }
+    control.activeAgent = agent
+    control.activeAgentId = id
+    if (previous) this.refreshEntry(previous, 'idle')
+    const current = control.entries.get(id)
+    if (current) this.refreshEntry(current, control.status)
+  }
+
+  private setRunStatus(runId: string, control: RunControl, status: RuntimeAgentStatus): void {
+    control.status = status
+    this.runStatus.set(runId, status)
+    const active = control.entries.get(control.activeAgentId)
+    if (active) this.refreshEntry(active, status)
+    if (status === 'completed' || status === 'failed' || status === 'stopped') {
+      this.refreshEntry(control.initialEntry, status)
     }
   }
 
-  private emit(
-    runId: string,
-    agentId: string,
-    type: RuntimeEventType,
-    metadata?: RuntimeEvent['metadata'],
-  ): void {
-    this.eventStore.append({
-      id: crypto.randomUUID(),
-      runId,
-      agentId,
-      type,
-      timestamp: new Date().toISOString(),
-      metadata,
-    })
+  private refreshEntry(entry: RuntimeAgentEntry, fallback: RuntimeAgentStatus): void {
+    // An entry can participate in several runs; a terminal run must not mask an active one.
+    const statuses = [...this.controls.values()]
+      .filter((run) => run.entries.get(run.activeAgentId) === entry)
+      .map((run) => run.status)
+    entry.status = statuses.includes('running') ? 'running' : statuses.includes('paused') ? 'paused' : fallback
+    entry.updatedAt = new Date().toISOString()
   }
 
-  private addUsage(target: RuntimeRunResult['usage'], source: ChatCompletion['usage']): void {
-    if (!source) return
-    target.input += source.prompt_tokens
-    target.output += source.completion_tokens
-    target.total += source.total_tokens
+  private forwardEvent(runId: string, control: RunControl, event: EngineEvent): void {
+    const previousAgentId = control.activeAgentId
+    if (event.type === 'agent.handoff') {
+      const agent = control.handle?.snapshot().agent
+      if (agent && agent !== control.activeAgent) this.setActiveAgent(control, agent)
+    }
+    const status: Partial<Record<EngineEvent['type'], RuntimeAgentStatus>> = {
+      'run.started': 'running',
+      'run.paused': 'paused',
+      'run.resumed': 'running',
+      'run.completed': 'completed',
+      'run.failed': 'failed',
+      'run.cancelled': 'stopped',
+    }
+    const nextStatus = status[event.type]
+    if (nextStatus) this.setRunStatus(runId, control, nextStatus)
+
+    const metadata: NonNullable<RuntimeEvent['metadata']> = {}
+    for (const [key, value] of Object.entries(event.metadata ?? {})) {
+      if (value !== null) metadata[key] = value
+    }
+    if (event.toolName !== undefined) metadata.tool = event.toolName
+    if (event.type === 'agent.handoff') metadata.fromAgentId = previousAgentId
+    const usage = event.type === 'model.completed'
+      ? control.pendingUsage.shift()
+      : event.type === 'run.completed' || event.type === 'run.failed' || event.type === 'run.cancelled'
+        ? { ...control.usage }
+        : undefined
+    this.eventStore.append({
+      id: event.id,
+      runId,
+      agentId: control.activeAgentId,
+      type: event.type === 'run.cancelled' && control.stopRequested ? 'run.stopped' : event.type,
+      timestamp: event.timestamp,
+      durationMs: event.durationMs,
+      tokenUsage: usage ?? (event.inputTokens !== undefined || event.outputTokens !== undefined
+        ? { input: event.inputTokens ?? 0, output: event.outputTokens ?? 0, total: (event.inputTokens ?? 0) + (event.outputTokens ?? 0) }
+        : undefined),
+      metadata: Object.keys(metadata).length ? metadata : undefined,
+    })
   }
 }
 
@@ -358,6 +424,7 @@ export class OpenAIModelProvider implements AgentModelProvider {
       agent: options.agent,
       history: options.history,
       contextVariables: options.contextVariables,
+      modelOverride: options.modelOverride,
       signal: options.signal,
     })
     return completion as ChatCompletion

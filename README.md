@@ -10,6 +10,8 @@ Espace de travail pour faire évoluer progressivement une bibliothèque TypeScri
 - `apps/server` — API de supervision expérimentale, limitée à l’interface locale, non connectée au dashboard.
 - `packages/agents` — runtime backend modulaire, fournisseur OpenAI, exécution des outils et événements en mémoire ; voir sa documentation pour les limites actuelles.
 
+Le serveur utilise la même boucle de runtime que le paquet d’agents, au travers d’une façade de supervision et d’un adaptateur de fournisseur.
+
 ## Prérequis et démarrage
 
 - Node.js 22.12 ou supérieur

@@ -44,7 +44,22 @@ export function buildCompletionRequest(options: CompletionRequestOptions): ChatC
     : agent.instructions
   const messages: ChatCompletionMessageParam[] = [
     { role: 'system', content: instructions },
-    ...history,
+    ...history.map((message): ChatCompletionMessageParam => {
+      if (message.role === 'assistant') {
+        const normalized = { ...message } as typeof message & { sender?: unknown }
+        delete normalized.sender
+        return {
+          ...normalized,
+          ...(message.tool_calls ? {
+            tool_calls: message.tool_calls.map((call) => ({ ...call, type: call.type ?? 'function' })),
+          } : {}),
+        } as ChatCompletionMessageParam
+      }
+      if (message.role === 'tool') {
+        return { role: 'tool', content: message.content, tool_call_id: message.tool_call_id }
+      }
+      return message
+    }),
   ]
 
   const tools = agent.functions.map((agentFunction) => {

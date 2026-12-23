@@ -154,6 +154,80 @@ describe('MonitoringRuntime', () => {
     expect((await run).status).toBe('stopped')
     expect(runtime.getRunStatus('stop-1')).toBe('stopped')
   })
+
+  it('retains the partial result when stopping a provider that ignores abort', async () => {
+    const func: AgentFunction = {
+      name: 'lookup', descriptor: { name: 'lookup', description: 'Lookup', parameters: {} },
+      func: () => 'partial result',
+    }
+    const provider = vi.fn<AgentModelProvider['complete']>()
+      .mockResolvedValueOnce(completion('', { toolCalls: [{
+        id: 'call', type: 'function', index: 0, function: { name: 'lookup', arguments: '{}' },
+      }] }))
+      .mockImplementationOnce(() => new Promise<ChatCompletion>(() => {}))
+    const runtime = makeRuntime(provider)
+    runtime.registerAgent('agent', new Agent({ functions: [func] }))
+    const run = runtime.run({ agentId: 'agent', runId: 'partial', messages: [] })
+    await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(2))
+    expect(runtime.stopRun('partial')).toBe(true)
+    const result = await run
+    expect(result.status).toBe('stopped')
+    expect(result.messages.some((message) => message.content === 'partial result')).toBe(true)
+    expect(runtime.eventStore.list({ runId: 'partial' }).some((event) => event.type === 'run.stopped')).toBe(true)
+  })
+
+  it('uses the shared engine for retries, timeout and model overrides', async () => {
+    const provider = vi.fn<AgentModelProvider['complete']>()
+      .mockRejectedValueOnce(new Error('temporary'))
+      .mockResolvedValueOnce(completion('done'))
+    const runtime = makeRuntime(provider)
+    const agent = new Agent({ model: 'original' })
+    runtime.registerAgent('agent', agent)
+    await runtime.run({ agentId: 'agent', runId: 'retry', messages: [], maxRetries: 1, modelOverride: 'override' })
+    expect(provider).toHaveBeenCalledTimes(2)
+    expect(provider.mock.calls[0][0].agent.model).toBe('override')
+    expect(agent.model).toBe('original')
+    expect(runtime.eventStore.list({ runId: 'retry' }).some((event) => event.type === 'model.retry')).toBe(true)
+    provider.mockImplementationOnce(() => new Promise<ChatCompletion>(() => {}))
+    await expect(runtime.run({ agentId: 'agent', runId: 'timeout', messages: [], timeoutMs: 20 })).rejects.toThrow('timed out')
+  })
+
+  it('propagates external cancellation while paused', async () => {
+    let release!: (value: ChatCompletion) => void
+    const provider = vi.fn<AgentModelProvider['complete']>()
+      .mockImplementationOnce(() => new Promise<ChatCompletion>((resolve) => { release = resolve }))
+    const runtime = makeRuntime(provider)
+    runtime.registerAgent('agent', new Agent())
+    const controller = new AbortController()
+    const run = runtime.run({ agentId: 'agent', runId: 'external', messages: [], signal: controller.signal })
+    await vi.waitFor(() => expect(provider).toHaveBeenCalledOnce())
+    expect(runtime.pauseRun('external')).toBe(true)
+    release(completion('done'))
+    controller.abort(new Error('external stop'))
+    await expect(run).rejects.toThrow('external stop')
+    expect(runtime.eventStore.list({ runId: 'external' }).some((event) => event.type === 'run.cancelled')).toBe(true)
+  })
+
+  it('hands off to an unregistered agent and records the transition', async () => {
+    const specialist = new Agent({ name: 'Specialist' })
+    const transfer: AgentFunction = {
+      name: 'transfer', descriptor: { name: 'transfer', description: 'Transfer', parameters: {} },
+      func: () => specialist,
+    }
+    const provider = vi.fn<AgentModelProvider['complete']>()
+      .mockResolvedValueOnce(completion('', { toolCalls: [{
+        id: 'transfer', type: 'function', index: 0, function: { name: 'transfer', arguments: '{}' },
+      }] }))
+      .mockResolvedValueOnce(completion('specialist answer'))
+    const runtime = makeRuntime(provider)
+    runtime.registerAgent('coordinator', new Agent({ functions: [transfer] }))
+    const result = await runtime.run({ agentId: 'coordinator', runId: 'handoff', messages: [] })
+    expect(result.agent).toBe(specialist)
+    expect(provider.mock.calls[1][0].agent).toBe(specialist)
+    const event = runtime.eventStore.list({ runId: 'handoff' }).find((item) => item.type === 'agent.handoff')
+    expect(event?.agentId).not.toBe('coordinator')
+    expect(event?.metadata?.fromAgentId).toBe('coordinator')
+  })
 })
 
 describe('InMemoryRuntimeEventStore', () => {
