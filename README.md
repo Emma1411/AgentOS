@@ -55,6 +55,58 @@ Avec un budget de tokens, le moteur ne réessaie pas automatiquement une requêt
 
 Le schéma SQLite est versionné avec `PRAGMA user_version`. Au premier démarrage, les anciennes bases AgentIA non versionnées reconnues sont adoptées et complétées dans une transaction ; une erreur annule la migration. Les bases non reconnues, incompatibles ou de version plus récente sont refusées. Avant une mise à jour, arrêter le serveur et sauvegarder la base ainsi que ses éventuels fichiers SQLite associés ; aucun retour arrière automatique vers une ancienne version de l'application n'est prévu.
 
+### Connecter ou inspecter la base SQLite
+
+Le serveur utilise **SQLite uniquement** : il n'accepte pas directement PostgreSQL, MySQL ou une base distante. Le chemin par défaut est `agent-ia.db` dans le répertoire courant depuis lequel le serveur est démarré. `DB_PATH` permet de sélectionner un autre fichier avant le démarrage. Par exemple, sous PowerShell :
+
+```powershell
+$env:DB_PATH = 'C:\data\agent-ia.db'
+npm run dev --workspace @agent-ia/server
+```
+
+Pour un outil externe, ouvrir ce même fichier avec un client SQLite (par exemple SQLiteStudio ou DB Browser for SQLite). Pour une inspection ponctuelle en ligne de commande, utiliser une connexion en lecture seule :
+
+```bash
+sqlite3 -readonly agent-ia.db ".schema workspaces"
+sqlite3 -readonly agent-ia.db "SELECT id, name FROM workspaces ORDER BY name;"
+```
+
+Le schéma v4 d'organisation contient les tables suivantes. Cette définition montre les colonnes et clés principales ; au démarrage, AgentIA ajoute aussi des triggers SQLite qui contrôlent les types de parents, bloquent les cycles et vérifient que l'équipe et son responsable correspondent au profil d'agent.
+
+```sql
+CREATE TABLE workspaces (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL
+);
+
+CREATE TABLE org_units (
+	id TEXT PRIMARY KEY,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+	kind TEXT NOT NULL CHECK (kind IN ('organization', 'department', 'team')),
+	parent_id TEXT,
+	name TEXT NOT NULL,
+	lead_agent_id TEXT,
+	UNIQUE (id, workspace_id),
+	FOREIGN KEY (parent_id, workspace_id)
+		REFERENCES org_units(id, workspace_id)
+);
+
+CREATE TABLE agent_profiles (
+	agent_id TEXT PRIMARY KEY REFERENCES agents(id),
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+	team_id TEXT,
+	role TEXT NOT NULL,
+	specialty TEXT NOT NULL,
+	personality TEXT NOT NULL,
+	FOREIGN KEY (team_id, workspace_id)
+		REFERENCES org_units(id, workspace_id)
+);
+```
+
+Dans `org_units`, `organization` est une racine, `department` a une organisation parente et `team` un département parent. `agent_profiles.team_id` est facultatif : un profil peut ne pas être affecté ou être rattaché à une équipe. Le responsable d'une équipe doit être un agent de cette équipe. Les unités, profils et organigrammes sont lus/écrits via les routes `/api/workspaces` décrites dans `docs/backend-roadmap.md` ; lors de requêtes SQL directes, toujours filtrer les unités et profils par `workspace_id`.
+
+Les migrations sont appliquées automatiquement par le serveur et suivies par `PRAGMA user_version` (v4 actuellement). **Ne pas créer, supprimer ni modifier manuellement les tables/triggers** : cela peut désynchroniser la version du schéma et rendre les migrations suivantes impossibles. Arrêter le serveur avant d'inspecter ou de copier le fichier ; un seul processus serveur doit l'utiliser. Toute connexion externe devrait rester en lecture seule : le workspace organise les données mais ne constitue pas une frontière de sécurité, et les anciennes routes agents/exécutions/mémoire ne sont pas encore isolées par workspace. La base et ses sauvegardes ne sont pas chiffrées.
+
 La mémoire backend est persistée dans la même base SQLite. L'API locale `GET /api/memory?scope=global&key=example` lit une entrée, `PUT` avec le corps JSON `{"value": ...}` la crée ou la remplace, et `DELETE` la supprime de façon idempotente. Les écritures et suppressions exigent `Content-Type: application/json`. Les identifiants de portée et de clé sont limités à 128 caractères ASCII alphanumériques, points, tirets, deux-points et soulignements ; ils doivent commencer par un caractère alphanumérique. Une valeur JSON est limitée à 12 000 octets sérialisés ; le corps de la requête reste limité à 16 384 octets. Une entrée absente renvoie 404, une valeur JSON `null` est conservée comme telle.
 
 **Les portées sont des espaces de noms, pas des permissions** : toute personne ou tout processus pouvant accéder à l'API locale peut lire et modifier toutes les entrées dont il connaît la portée et la clé. La mémoire est enregistrée en clair ; ne pas y stocker de clés API ni de secrets. Elle n'est pas injectée automatiquement dans les prompts et aucun agent n'y accède sans intégration explicite. Aucun quota global, expiration, contrôle d'accès ou chiffrement n'est encore fourni. Si un runtime personnalisé est injecté au serveur, son propre adaptateur `AgentMemoryStore` est utilisé par l'API ; il faut lui injecter le même stockage SQLite pour obtenir la persistance.
