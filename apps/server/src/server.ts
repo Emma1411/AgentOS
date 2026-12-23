@@ -168,6 +168,8 @@ export function createMonitoringServer(
     void runtime.run({
       ...runOptions,
       runId,
+      onBeforeModelRequest: () => store.markCheckpointUnsafe(runId),
+      onBeforeToolCall: () => store.markCheckpointUnsafe(runId),
       onCheckpoint: (checkpoint) => store.saveCheckpoint(runId, checkpoint),
     }).then((result) => {
       const last: unknown = result.messages.at(-1)
@@ -489,8 +491,19 @@ export function createMonitoringServer(
         return
       }
       if (checkpoint.budget && Object.keys(checkpoint.budget).length > 0) {
-        sendJson(response, 409, { error: 'La reprise avec budget est indisponible tant que les consommations ne sont pas persistées.' })
-        return
+        if (!checkpoint.recoverySafe || !checkpoint.budgetConsumption || checkpoint.checkpointedAt === undefined || checkpoint.eventSequence === undefined) {
+          sendJson(response, 409, { error: 'La reprise avec budget est indisponible : les consommations du checkpoint ne sont pas vérifiables.' })
+          return
+        }
+        try {
+          if (store.hasUnsafeActivityAfterCheckpoint(recovery[1], checkpoint.eventSequence)) {
+            sendJson(response, 409, { error: 'La reprise avec budget est refusée : une activité a eu lieu après le checkpoint.' })
+            return
+          }
+        } catch {
+          sendJson(response, 503, { error: 'Vérification du checkpoint impossible.' })
+          return
+        }
       }
       if (checkpoint.remainingTurns === 0) {
         sendJson(response, 409, { error: 'Aucun tour ne reste pour reprendre cette exécution.' })
@@ -506,8 +519,27 @@ export function createMonitoringServer(
         return
       }
       const runId = crypto.randomUUID()
+      const recoveryCheckpoint = checkpoint.budget && checkpoint.budgetConsumption && checkpoint.checkpointedAt !== undefined
+        ? {
+          ...checkpoint,
+          budgetConsumption: {
+            ...checkpoint.budgetConsumption,
+            elapsedMs: checkpoint.budgetConsumption.elapsedMs + Math.max(0, Date.now() - checkpoint.checkpointedAt),
+          },
+          checkpointedAt: Date.now(),
+        }
+        : checkpoint
+      const resumedConsumption = recoveryCheckpoint.budgetConsumption
+      if (checkpoint.budget?.maxTotalTokens !== undefined && resumedConsumption && resumedConsumption.tokens >= checkpoint.budget.maxTotalTokens) {
+        sendJson(response, 409, { error: 'Le budget de tokens de cette exécution est déjà épuisé.' })
+        return
+      }
+      if (checkpoint.budget?.maxDurationMs !== undefined && resumedConsumption && resumedConsumption.elapsedMs >= checkpoint.budget.maxDurationMs) {
+        sendJson(response, 409, { error: 'Le budget de durée de cette exécution est déjà épuisé.' })
+        return
+      }
       try {
-        store.saveRecoveryRun({ runId, status: 'running' }, checkpoint)
+        store.saveRecoveryRun({ runId, status: 'running' }, recoveryCheckpoint)
       } catch {
         sendJson(response, 503, { error: 'Enregistrement de l’exécution impossible.' })
         return
@@ -518,6 +550,7 @@ export function createMonitoringServer(
         contextVariables: checkpoint.contextVariables,
         maxTurns: checkpoint.remainingTurns,
         budget: checkpoint.budget,
+        budgetConsumption: recoveryCheckpoint.budgetConsumption,
         modelOverride: checkpoint.modelOverride,
       })
       sendJson(response, 202, { runId, status: 'running' })
@@ -665,7 +698,17 @@ function isValidCheckpoint(value: unknown): value is AgentRunCheckpoint {
       !isRecord(value.contextVariables) || typeof value.maxTurns !== 'number' || !Number.isInteger(value.maxTurns) || value.maxTurns < 1 || value.maxTurns > 12 ||
       typeof value.remainingTurns !== 'number' || !Number.isInteger(value.remainingTurns) || value.remainingTurns < 0 || value.remainingTurns >= value.maxTurns ||
       (value.budget !== undefined && parseRunBudget(value.budget) === null) ||
+      (value.recoverySafe !== undefined && typeof value.recoverySafe !== 'boolean') ||
       (value.modelOverride !== undefined && (typeof value.modelOverride !== 'string' || !value.modelOverride.trim() || value.modelOverride.length > 120))) return false
+  if (value.budgetConsumption !== undefined) {
+    if (!isRecord(value.budgetConsumption)) return false
+    for (const key of ['tokens', 'toolCalls', 'handoffs', 'elapsedMs']) {
+      const count = value.budgetConsumption[key]
+      if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) return false
+    }
+  }
+  if (value.checkpointedAt !== undefined && (typeof value.checkpointedAt !== 'number' || !Number.isSafeInteger(value.checkpointedAt) || value.checkpointedAt < 0 || value.checkpointedAt > Date.now())) return false
+  if (value.eventSequence !== undefined && (typeof value.eventSequence !== 'number' || !Number.isSafeInteger(value.eventSequence) || value.eventSequence < 0)) return false
   return true
 }
 

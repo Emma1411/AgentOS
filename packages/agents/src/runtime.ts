@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Agent, Response, type AgentFunction } from './types.js'
 import { executeToolCalls, type AgentToolCall } from './tool-executor.js'
-import { BudgetExceededError, BudgetTracker, type RunBudget } from './budget.js'
+import { BudgetExceededError, BudgetTracker, type BudgetConsumption, type RunBudget } from './budget.js'
 
 export type RunStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled'
 
@@ -70,6 +70,8 @@ export interface RunCheckpoint {
   messages: RuntimeMessage[]
   contextVariables: Record<string, unknown>
   remainingTurns: number
+  budgetConsumption?: BudgetConsumption
+  checkpointedAt?: number
 }
 
 export interface RunOptions {
@@ -84,7 +86,10 @@ export interface RunOptions {
   timeoutMs?: number
   maxRetries?: number
   budget?: RunBudget
+  budgetConsumption?: BudgetConsumption
   signal?: AbortSignal
+  onBeforeModelRequest?: () => void | Promise<void>
+  onBeforeToolCall?: () => void | Promise<void>
   onCheckpoint?: (checkpoint: RunCheckpoint) => void | Promise<void>
 }
 
@@ -227,12 +232,12 @@ export class AgentRuntime {
 
     try {
       if (!Number.isInteger(maxTurns) || maxTurns < 1) throw new Error('maxTurns must be a positive integer')
-      tracker = new BudgetTracker(options.budget)
-      if (options.budget?.maxDurationMs !== undefined) {
+      tracker = new BudgetTracker(options.budget, options.budgetConsumption)
+      if (tracker.remainingDurationMs !== undefined) {
         durationTimer = setTimeout(() => {
           control.controller.abort(new BudgetExceededError('duration'))
           control.openResumeGate?.()
-        }, options.budget.maxDurationMs)
+        }, tracker.remainingDurationMs)
       }
       control.status = 'running'
       this.publish(runId, 'run.started', activeAgent.name)
@@ -242,6 +247,7 @@ export class AgentRuntime {
         await this.waitUntilRunning(control)
         this.throwIfAborted(control.controller.signal)
         tracker.assertCanContinue()
+        await options.onBeforeModelRequest?.()
         this.publish(runId, 'model.requested', activeAgent.name, undefined, { turn: turn + 1 })
         const modelStartedAt = Date.now()
         const completion = await this.completeWithRetry(runId, options, activeAgent, history, contextVariables, control, turn)
@@ -268,6 +274,7 @@ export class AgentRuntime {
           await this.waitUntilRunning(control)
           this.throwIfAborted(control.controller.signal)
           tracker.assertCanContinue()
+          await options.onBeforeToolCall?.()
           tracker.useToolCall()
           const toolName = toolCall.function.name
           this.publish(runId, 'tool.started', turnAgent.name, undefined, { toolName })
@@ -294,6 +301,7 @@ export class AgentRuntime {
             messages: structuredClone(history),
             contextVariables: structuredClone(contextVariables),
             remainingTurns: maxTurns - turn - 1,
+            ...(options.budget ? { budgetConsumption: tracker.snapshot(), checkpointedAt: Date.now() } : {}),
           })
         }
       }

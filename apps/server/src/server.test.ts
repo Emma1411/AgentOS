@@ -675,6 +675,78 @@ describe('persistance SQLite', () => {
     }
   })
 
+  it('refuse une reprise budgétée si un événement non terminal suit le checkpoint', async () => {
+    const store = new SqliteRunStore()
+    const complete = vi.fn()
+    const runtime = new MonitoringRuntime({ name: 'fake', complete })
+    runtime.registerAgent('agent', new Agent())
+    const server = createMonitoringServer(runtime, { store })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const original = crypto.randomUUID()
+      store.saveRun({ runId: original, status: 'failed' })
+      store.saveCheckpoint(original, {
+        agentId: 'agent', messages: [{ role: 'user', content: 'hello' }], contextVariables: {},
+        maxTurns: 2, remainingTurns: 1, budget: { maxToolCalls: 1 },
+        budgetConsumption: { tokens: 0, toolCalls: 0, handoffs: 0, elapsedMs: 0 }, checkpointedAt: Date.now(),
+      })
+      store.appendEvent({ id: crypto.randomUUID(), runId: original, agentId: 'agent', type: 'model.requested', timestamp: new Date().toISOString() })
+      const response = await fetch(`${base}/api/runs/${original}/recover`, { method: 'POST' })
+      expect(response.status).toBe(409)
+      expect(await response.text()).toContain('après le checkpoint')
+      expect(complete).not.toHaveBeenCalled()
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+  })
+
+  it.each([
+    [{ maxTotalTokens: 100 }, { tokens: 99, toolCalls: 0, handoffs: 0, elapsedMs: 0 }, 'tokens', 1, 202],
+    [{ maxToolCalls: 1 }, { tokens: 0, toolCalls: 1, handoffs: 0, elapsedMs: 0 }, 'toolCalls', 1, 202],
+    [{ maxDurationMs: 1 }, { tokens: 0, toolCalls: 0, handoffs: 0, elapsedMs: 1 }, 'duration', 0, 409],
+  ] as const)('restaure les consommations %s avant de reprendre', async (budget, budgetConsumption, limit, expectedCalls, expectedStatus) => {
+    const store = new SqliteRunStore()
+    const complete = vi.fn().mockResolvedValue({ choices: [{ message: {
+      role: 'assistant', content: null,
+      tool_calls: [{ id: 'tool', type: 'function', function: { name: 'work', arguments: '{}' } }],
+    } }], usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 } })
+    const runtime = new MonitoringRuntime({ name: 'fake', complete })
+    runtime.registerAgent('agent', new Agent())
+    const server = createMonitoringServer(runtime, { store })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const original = crypto.randomUUID()
+      store.saveRecoveryRun({ runId: original, status: 'failed' }, {
+        agentId: 'agent', messages: [{ role: 'user', content: 'hello' }], contextVariables: {},
+        maxTurns: 2, remainingTurns: 1, budget, budgetConsumption, checkpointedAt: Date.now(),
+      })
+      const response = await fetch(`${base}/api/runs/${original}/recover`, { method: 'POST' })
+      expect(response.status).toBe(expectedStatus)
+      if (expectedStatus === 409) {
+        expect(await response.text()).toContain('budget de durée')
+        expect(complete).not.toHaveBeenCalled()
+        return
+      }
+      const { runId } = await response.json() as { runId: string }
+      await vi.waitFor(async () => expect(await (await fetch(`${base}/api/runs/${runId}`)).json()).toMatchObject({ status: 'failed', limit }))
+      expect(complete).toHaveBeenCalledTimes(expectedCalls)
+      expect(store.getCheckpoint(runId)).toMatchObject({
+        budget,
+        budgetConsumption: { tokens: budgetConsumption.tokens, toolCalls: budgetConsumption.toolCalls },
+        recoverySafe: false,
+      })
+      expect((await fetch(`${base}/api/runs/${runId}/recover`, { method: 'POST' })).status).toBe(409)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+  })
+
   it('pagine les exécutions en ordre de création même si leur état change', async () => {
     const store = new SqliteRunStore()
     const server = createMonitoringServer(new MonitoringRuntime({ name: 'fake', complete: vi.fn() }), { store })

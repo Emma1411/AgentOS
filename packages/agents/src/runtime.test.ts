@@ -240,6 +240,26 @@ describe('AgentRuntime', () => {
     expect(tool).not.toHaveBeenCalled()
   })
 
+  it('does not call the model or tools when their preflight persistence hook fails', async () => {
+    const modelProvider = providerWith({ message: { role: 'assistant', content: 'unexpected' } })
+    const modelRun = new AgentRuntime(modelProvider).start({
+      agent: new Agent(), messages: [], onBeforeModelRequest: () => { throw new Error('persistence failed') },
+    })
+    await expect(modelRun.promise).rejects.toThrow('persistence failed')
+    expect(modelProvider.complete).not.toHaveBeenCalled()
+
+    const tool = vi.fn(() => 'unexpected')
+    const toolProvider = providerWith({
+      message: { role: 'assistant', tool_calls: [{ id: 'call', function: { name: 'work', arguments: '{}' } }] },
+    })
+    const toolRun = new AgentRuntime(toolProvider).start({
+      agent: new Agent({ functions: [{ name: 'work', func: tool, descriptor: { name: 'work', description: 'work', parameters: {} } }] }),
+      messages: [], onBeforeToolCall: () => { throw new Error('persistence failed') },
+    })
+    await expect(toolRun.promise).rejects.toThrow('persistence failed')
+    expect(tool).not.toHaveBeenCalled()
+  })
+
   it('enforces the handoff budget when a tool transfers control', async () => {
     const specialist = new Agent({ name: 'Specialist' })
     const provider = providerWith({
