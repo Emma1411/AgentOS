@@ -90,6 +90,7 @@ export interface RunOptions {
   signal?: AbortSignal
   onBeforeModelRequest?: () => void | Promise<void>
   onBeforeToolCall?: () => void | Promise<void>
+  onHistory?: (messages: RuntimeMessage[]) => void | Promise<void>
   onCheckpoint?: (checkpoint: RunCheckpoint) => void | Promise<void>
 }
 
@@ -259,10 +260,10 @@ export class AgentRuntime {
           ...(completion.model === undefined ? {} : { model: completion.model }),
         })
 
-        tracker.addTokens(completion.usage?.promptTokens, completion.usage?.completionTokens)
-
         const assistantMessage: RuntimeMessage = { ...completion.message, role: 'assistant', sender: activeAgent.name }
         history.push(assistantMessage)
+        await options.onHistory?.(structuredClone(history))
+        tracker.addTokens(completion.usage?.promptTokens, completion.usage?.completionTokens)
         const toolCalls = assistantMessage.tool_calls
         if (options.executeTools === false || !toolCalls?.length) {
           finished = true
@@ -284,6 +285,7 @@ export class AgentRuntime {
           await this.waitUntilRunning(control)
           this.throwIfAborted(control.controller.signal)
           history.push(...result.messages as RuntimeMessage[])
+          await options.onHistory?.(structuredClone(history))
           this.mergeContext(contextVariables, result.context_variables)
           this.publish(runId, result.messages[0]?.content?.startsWith('Error:') ? 'tool.failed' : 'tool.completed', turnAgent.name, Date.now() - toolStartedAt, { toolName })
           if (result.agent && result.agent !== activeAgent) {

@@ -101,7 +101,9 @@ describe('SQLite schema migrations', () => {
       migrated.saveCompletedRun({ runId: 'new', status: 'completed' }, [{ role: 'user', content: 'hello' }])
       migrated.close()
       const reopened = new SqliteRunStore(path)
-      expect(reopened.getTranscript('new')).toEqual({ runId: 'new', messages: [{ role: 'user', content: 'hello' }] })
+      expect(reopened.getTranscript('new')).toEqual({
+        runId: 'new', messages: [{ role: 'user', content: 'hello' }], complete: true, source: 'transcript',
+      })
       reopened.close()
       const db = new DatabaseSync(path)
       expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(2)
