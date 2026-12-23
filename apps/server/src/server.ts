@@ -3,7 +3,7 @@ import { Agent, BudgetExceededError, BudgetUsageUnavailableError, MonitoringRunt
 import type { AddressInfo } from 'node:net'
 import { pathToFileURL } from 'node:url'
 import { SqliteRunStore, serializeMemoryValue, validMemoryIdentifier, type StoredRun } from './run-store.js'
-import { PROVIDERS, isProviderId, listModels, publicProviders, validKey, type ModelProviderId } from './providers.js'
+import { PROVIDERS, isProviderId, listModels, providerForModel, publicProviders, validKey, type ModelProviderId } from './providers.js'
 import { SystemCredentialStore, type CredentialStore } from './credential-store.js'
 
 const MAX_BODY_BYTES = 16_384
@@ -33,7 +33,9 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
     initialSettings?: { provider?: ModelProviderId; model?: string },
     private readonly credentials?: CredentialStore,
   ) {
-    if (initialSettings?.provider === 'deepseek') this.selectedProvider = 'deepseek'
+    this.selectedProvider = isProviderId(initialSettings?.provider)
+      ? initialSettings.provider
+      : providerForModel(initialSettings?.model ?? DEFAULT_MODELS.openai)
     this.selectedModel = initialSettings?.model?.trim() || DEFAULT_MODELS[this.selectedProvider]
     if (validKey(initialKey)) {
       this.providers.set(this.selectedProvider, this.createProvider(initialKey, this.selectedProvider))
@@ -297,8 +299,14 @@ export function createMonitoringServer(
         }
         const body = await readJson(request, response)
         if (!body) return
-        const provider = body.provider ?? (url.pathname === '/api/config/openai-key' ? 'openai' : undefined)
-        const model = body.model ?? DEFAULT_MODELS[provider as ModelProviderId]
+        if (body.provider !== undefined && !isProviderId(body.provider)) {
+          sendJson(response, 400, { error: 'Le fournisseur, la clé ou le modèle est invalide.' })
+          return
+        }
+        const fallbackProvider = url.pathname === '/api/config/openai-key' ? 'openai' : config.publicConfiguration().provider
+        const requestedProvider = isProviderId(body.provider) ? body.provider : undefined
+        const model = body.model ?? DEFAULT_MODELS[requestedProvider ?? fallbackProvider]
+        const provider = requestedProvider ?? (typeof model === 'string' ? providerForModel(model, fallbackProvider) : fallbackProvider)
         if ((body.apiKey !== undefined && !validKey(body.apiKey)) || !isProviderId(provider) || typeof model !== 'string' || !/^[\x21-\x7e]{1,120}$/.test(model.trim())) {
           sendJson(response, 400, { error: 'Le fournisseur, la clé ou le modèle est invalide.' })
           return
@@ -368,7 +376,7 @@ export function createMonitoringServer(
         return
       }
       const id = crypto.randomUUID()
-      const selectedProvider = provider ?? config?.name
+      const selectedProvider = provider ?? (typeof model === 'string' ? providerForModel(model, config?.publicConfiguration().provider ?? 'openai') : config?.publicConfiguration().provider)
       const agent = new Agent({ name: name.trim(), instructions: instructions.trim(), model: model ?? (config && selectedProvider === config.name ? config.model : isProviderId(selectedProvider) ? DEFAULT_MODELS[selectedProvider] : undefined) })
       if (isProviderId(selectedProvider)) Object.assign(agent, { providerId: selectedProvider })
       try {
@@ -721,10 +729,14 @@ export async function listenOnLoopback(server = createMonitoringServer()): Promi
 }
 
 function createRuntime(credentials?: CredentialStore, memory?: AgentMemoryStore): MonitoringRuntime {
-  const provider = process.env.MODEL_PROVIDER === 'deepseek' ? 'deepseek' : 'openai'
+  const configuredModel = process.env.MODEL_NAME?.trim()
+  const provider = isProviderId(process.env.MODEL_PROVIDER)
+    ? process.env.MODEL_PROVIDER
+    : providerForModel(configuredModel ?? DEFAULT_MODELS.openai)
+  const model = configuredModel || DEFAULT_MODELS[provider]
   return new MonitoringRuntime(new ConfigurableOpenAIProvider(process.env.LLM_API_KEY ?? (provider === 'openai' ? process.env.OPENAI_API_KEY : undefined), undefined, {
     provider,
-    model: process.env.MODEL_NAME || DEFAULT_MODELS[provider],
+    model,
   }, credentials), undefined, memory)
 }
 

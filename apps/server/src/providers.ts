@@ -10,6 +10,13 @@ export function isProviderId(value: unknown): value is ModelProviderId {
   return value === 'openai' || value === 'deepseek'
 }
 
+/** DeepSeek models identify their compatible endpoint; other models use OpenAI by default. */
+export function providerForModel(model: string, fallback: ModelProviderId = 'openai'): ModelProviderId {
+  const value = model.trim()
+  if (!value) return fallback
+  return /^deepseek(?:-|$)/i.test(value) ? 'deepseek' : 'openai'
+}
+
 export function validKey(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 4096 && /^[\x21-\x7e]+$/.test(value)
 }

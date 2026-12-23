@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConfigurableOpenAIProvider, createMonitoringServer } from './server.js'
+import { providerForModel } from './providers.js'
 import { SqliteRunStore } from './run-store.js'
 
 describe('monitoring server', () => {
@@ -156,8 +157,8 @@ describe('configuration locale et résultats', () => {
     for (const log of logs) expect(JSON.stringify(log.mock.calls)).not.toContain(secret)
   })
 
-  it('configures DeepSeek for new agents without changing existing agents', async () => {
-    const response = await fetch(`${base}/api/config/model-provider`, json({ apiKey: secret, provider: 'deepseek' }))
+  it('détecte DeepSeek depuis le modèle sans demander le fournisseur', async () => {
+    const response = await fetch(`${base}/api/config/model-provider`, json({ apiKey: secret, model: 'deepseek-flash' }))
     expect(response.status).toBe(200)
     expect(makeProvider).toHaveBeenCalledWith(secret, 'deepseek')
     expect(await response.json()).toEqual({ configured: true })
@@ -176,6 +177,20 @@ describe('configuration locale et résultats', () => {
     expect(complete).toHaveBeenCalledWith(expect.objectContaining({ agent: expect.objectContaining({ model: 'deepseek-flash' }) }))
   })
 
+  it.each([
+    ['deepseek-chat', 'deepseek'],
+    ['DeepSeek-reasoner', 'deepseek'],
+    ['gpt-4o-mini', 'openai'],
+    ['custom-compatible-model', 'openai'],
+  ] as const)('déduit %s comme fournisseur %s', (model, expected) => {
+    expect(providerForModel(model)).toBe(expected)
+  })
+
+  it('déduit le fournisseur d’une configuration initiale uniquement à partir du modèle si aucun fournisseur n’est fourni', () => {
+    const inferred = new ConfigurableOpenAIProvider(undefined, makeProvider, { model: 'deepseek-chat' })
+    expect(inferred.publicConfiguration()).toEqual({ configured: false, provider: 'deepseek', model: 'deepseek-chat' })
+  })
+
   it('routes each agent to its own provider and keeps credentials isolated', async () => {
     const calls = { openai: vi.fn().mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'openai' } }] }), deepseek: vi.fn().mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'deepseek' } }] }) }
     const createProvider = vi.fn((_key: string, provider: 'openai' | 'deepseek'): AgentModelProvider => ({ name: provider, complete: calls[provider] }))
@@ -184,13 +199,13 @@ describe('configuration locale et résultats', () => {
     try {
       await new Promise<void>((resolve) => otherServer.listen(0, '127.0.0.1', resolve))
       const url = `http://127.0.0.1:${(otherServer.address() as AddressInfo).port}`
-      expect((await fetch(`${url}/api/config/model-provider`, json({ provider: 'openai', model: 'gpt-4o', apiKey: 'key-openai' }))).status).toBe(200)
-      expect((await fetch(`${url}/api/config/model-provider`, json({ provider: 'deepseek', model: 'deepseek-flash' }))).status).toBe(400)
+      expect((await fetch(`${url}/api/config/model-provider`, json({ model: 'gpt-4o', apiKey: 'key-openai' }))).status).toBe(200)
+      expect((await fetch(`${url}/api/config/model-provider`, json({ model: 'deepseek-flash' }))).status).toBe(400)
       expect(createProvider).toHaveBeenCalledTimes(1)
-      expect((await fetch(`${url}/api/config/model-provider`, json({ provider: 'deepseek', model: 'deepseek-flash', apiKey: 'key-deepseek' }))).status).toBe(200)
+      expect((await fetch(`${url}/api/config/model-provider`, json({ model: 'deepseek-flash', apiKey: 'key-deepseek' }))).status).toBe(200)
       expect(createProvider.mock.calls).toEqual([['key-openai', 'openai'], ['key-deepseek', 'deepseek']])
       for (const [provider, model] of [['openai', 'gpt-4o'], ['deepseek', 'deepseek-flash']] as const) {
-        const created = await fetch(`${url}/api/agents`, json({ name: provider, instructions: 'Répondre', provider, model }))
+        const created = await fetch(`${url}/api/agents`, json({ name: provider, instructions: 'Répondre', model }))
         const { id } = await created.json() as { id: string }
         const started = await fetch(`${url}/api/runs`, json({ agentId: id, prompt: 'bonjour' }))
         expect(started.status).toBe(202)
@@ -261,8 +276,8 @@ describe('configuration locale et résultats', () => {
   it('accepts a custom provider model and rejects unknown providers or invalid models', async () => {
     expect((await fetch(`${base}/api/config/model-provider`, json({ apiKey: secret, provider: 'deepseek', model: 'deepseek-reasoner' }))).status).toBe(200)
     expect((await fetch(`${base}/api/config/model-provider`).then((response) => response.json())).model).toBe('deepseek-reasoner')
-    expect((await fetch(`${base}/api/config/model-provider`, json({ provider: 'openai', model: 'gpt-4o-mini' }))).status).toBe(400)
-    expect((await fetch(`${base}/api/config/model-provider`, json({ apiKey: 'cle-openai-fictive', provider: 'openai', model: 'gpt-4o-mini' }))).status).toBe(200)
+    expect((await fetch(`${base}/api/config/model-provider`, json({ model: 'gpt-4o-mini' }))).status).toBe(400)
+    expect((await fetch(`${base}/api/config/model-provider`, json({ apiKey: 'cle-openai-fictive', model: 'gpt-4o-mini' }))).status).toBe(200)
     expect((await fetch(`${base}/api/config/model-provider`).then((response) => response.json())).model).toBe('gpt-4o-mini')
     expect((await fetch(`${base}/api/config/model-provider`, json({ apiKey: secret, provider: 'other' }))).status).toBe(400)
     expect((await fetch(`${base}/api/config/model-provider`, json({ apiKey: secret, provider: 'deepseek', model: '  ' }))).status).toBe(400)
