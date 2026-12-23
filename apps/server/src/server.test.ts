@@ -250,6 +250,13 @@ describe('configuration locale et résultats', () => {
       tool_calls: [{ id: 'tool-call', type: 'function', function: { name: 'work', arguments: '{}' } }],
     } }] })
     await configure()
+    runtime.getAgent(agentId)!.agent.functions.push(...new Agent({ functions: [{
+      name: 'work', descriptor: { name: 'work', description: 'work', parameters: {} }, func: () => 'done',
+    }] }).functions)
+    expect((await fetch(`${base}/api/agents/${agentId}/permissions`, {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tools: [{ toolName: 'work', decision: 'allow' }] }),
+    })).status).toBe(200)
     const response = await fetch(`${base}/api/runs`, json({ agentId, prompt: 'bonjour', maxTurns: 3, budget: { maxToolCalls: 0 } }))
     expect(response.status).toBe(202)
     const { runId } = await response.json() as { runId: string }
@@ -318,7 +325,6 @@ describe('configuration locale et résultats', () => {
     await reader.cancel()
     expect(data).not.toContain(secret)
   })
-
   it.each([
     [{ code: 'ECONNRESET' }, 'connexion'],
     [{ name: 'APIConnectionError' }, 'connexion'],
@@ -475,6 +481,7 @@ describe('persistance SQLite', () => {
     runtime.registerAgent('agent', new Agent({ functions: [{
       name: 'work', descriptor: { name: 'work', description: 'work', parameters: {} }, func: tool,
     }] }))
+    store.replaceToolPolicies('agent', [{ toolName: 'work', decision: 'allow' }])
     const server = createMonitoringServer(runtime, { store })
     try {
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -678,6 +685,7 @@ describe('persistance SQLite', () => {
       .mockRejectedValueOnce(new Error('provider failed'))
     const provider: AgentModelProvider = { name: 'fake', complete }
     let store = new SqliteRunStore(path)
+    store.replaceToolPolicies('tool-agent', [{ toolName: 'lookup', decision: 'allow' }])
     let runtime = new MonitoringRuntime(provider)
     runtime.registerAgent('tool-agent', agent)
     let server = createMonitoringServer(runtime, { store })
@@ -870,7 +878,10 @@ describe('persistance SQLite', () => {
       tool_calls: [{ id: 'tool', type: 'function', function: { name: 'work', arguments: '{}' } }],
     } }], usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 } })
     const runtime = new MonitoringRuntime({ name: 'fake', complete })
-    runtime.registerAgent('agent', new Agent())
+    runtime.registerAgent('agent', new Agent({ functions: [{
+      name: 'work', descriptor: { name: 'work', description: 'work', parameters: {} }, func: () => 'done',
+    }] }))
+    store.replaceToolPolicies('agent', [{ toolName: 'work', decision: 'allow' }])
     const server = createMonitoringServer(runtime, { store })
     try {
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -1054,6 +1065,153 @@ describe('persistance SQLite', () => {
       expect(await (await fetch(`${base}/api/agents`)).json()).toEqual([expect.objectContaining({ id: agentId, name: 'Test', model: 'gpt-4o' })])
     } finally {
       if (server.listening) await closeServer()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuse par défaut les outils et respecte la permission persistée explicite', async () => {
+    const store = new SqliteRunStore()
+    const tool = vi.fn(() => 'side effect')
+    const agent = new Agent({ name: 'Restricted', functions: [{
+      name: 'dangerous', descriptor: { name: 'dangerous', description: 'Dangerous', parameters: {} }, func: tool,
+    }] })
+    const complete = vi.fn<AgentModelProvider['complete']>()
+      .mockResolvedValueOnce({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'deny-1', type: 'function', function: { name: 'dangerous', arguments: '{}' } }] } }] } as never)
+      .mockResolvedValueOnce({ choices: [{ message: { role: 'assistant', content: 'denied' } }] } as never)
+      .mockResolvedValueOnce({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'allow-1', type: 'function', function: { name: 'dangerous', arguments: '{}' } }] } }] } as never)
+      .mockResolvedValueOnce({ choices: [{ message: { role: 'assistant', content: 'allowed' } }] } as never)
+    const runtime = new MonitoringRuntime({ name: 'fake', complete })
+    const policyAgentId = crypto.randomUUID()
+    runtime.registerAgent(policyAgentId, agent)
+    const server = createMonitoringServer(runtime, { store })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      expect(await (await fetch(`${base}/api/agents/${policyAgentId}/permissions`)).json()).toEqual({
+        agentId: policyAgentId, tools: [{ toolName: 'dangerous', decision: 'deny' }],
+      })
+      const startRun = async () => (await fetch(`${base}/api/runs`, {
+        method: 'POST', body: JSON.stringify({ agentId: policyAgentId, prompt: 'call dangerous' }),
+      })).json() as Promise<{ runId: string }>
+      const denied = await startRun()
+      await vi.waitFor(() => expect(store.getRun(denied.runId)?.status).toBe('completed'))
+      expect(tool).not.toHaveBeenCalled()
+
+      expect((await fetch(`${base}/api/agents/${policyAgentId}/permissions`, {
+        method: 'PUT', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ tools: [{ toolName: 'dangerous', decision: 'allow' }] }),
+      })).status).toBe(200)
+      const allowed = await startRun()
+      await vi.waitFor(() => expect(store.getRun(allowed.runId)?.status).toBe('completed'))
+      expect(tool).toHaveBeenCalledOnce()
+      expect(store.listAuditEntries().map((entry) => entry.outcome)).toContain('denied')
+      expect(store.listAuditEntries().map((entry) => entry.outcome)).toContain('allowed')
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+  })
+
+  it('met un outil en attente, masque les secrets et exécute une seule fois après approbation', async () => {
+    const store = new SqliteRunStore()
+    const tool = vi.fn(() => 'executed')
+    const agent = new Agent({ name: 'Approval agent', functions: [{
+      name: 'charge', descriptor: { name: 'charge', description: 'Charge', parameters: { apiKey: { type: 'string', required: true, description: 'API credential' } } }, func: tool,
+    }] })
+    const complete = vi.fn<AgentModelProvider['complete']>()
+      .mockResolvedValueOnce({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'charge-call', type: 'function', function: { name: 'charge', arguments: '{"apiKey":"secret-value"}' } }] } }] } as never)
+      .mockResolvedValueOnce({ choices: [{ message: { role: 'assistant', content: 'finished' } }] } as never)
+    const runtime = new MonitoringRuntime({ name: 'fake', complete })
+    runtime.registerAgent('approval-agent', agent)
+    store.replaceToolPolicies('approval-agent', [{ toolName: 'charge', decision: 'approval_required' }])
+    const server = createMonitoringServer(runtime, { store })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const { runId } = await (await fetch(`${base}/api/runs`, {
+        method: 'POST', body: JSON.stringify({ agentId: 'approval-agent', prompt: 'charge' }),
+      })).json() as { runId: string }
+      await vi.waitFor(async () => expect((await (await fetch(`${base}/api/approvals`)).json() as { approvals: unknown[] }).approvals).toHaveLength(1))
+      expect(store.getRun(runId)?.status).toBe('waiting_approval')
+      expect(tool).not.toHaveBeenCalled()
+      const pendingResponse = await fetch(`${base}/api/approvals`)
+      const pendingText = await pendingResponse.text()
+      const { approvals } = JSON.parse(pendingText) as { approvals: Array<{ id: string; arguments: Record<string, unknown> }> }
+      const approvalId = approvals[0].id
+      expect(approvals[0].arguments).toEqual({ apiKey: '[REDACTED]' })
+      expect(pendingText).not.toContain('secret-value')
+
+      const approved = await fetch(`${base}/api/approvals/${approvalId}/approve`, { method: 'POST' })
+      expect(approved.status).toBe(202)
+      expect((await fetch(`${base}/api/approvals/${approvalId}/approve`, { method: 'POST' })).status).toBe(409)
+      await vi.waitFor(() => expect(store.getApprovalRequest(approvalId)?.status).toBe('completed'))
+      expect(tool).toHaveBeenCalledOnce()
+      expect(JSON.stringify(store.listAuditEntries())).not.toContain('secret-value')
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+  })
+
+  it('reprend après redémarrage une approbation persistée sans rejouer l’outil avant décision', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-ia-approval-restart-'))
+    const path = join(dir, 'runs.db')
+    const tool = vi.fn(() => 'executed-once')
+    const agent = new Agent({ name: 'Restart agent', functions: [{
+      name: 'commit', descriptor: { name: 'commit', description: 'Commit', parameters: {} }, func: tool,
+    }] })
+    const pendingProvider: AgentModelProvider = {
+      name: 'pending', complete: vi.fn().mockResolvedValue({ choices: [{ message: {
+        role: 'assistant', content: null,
+        tool_calls: [{ id: 'commit-call', type: 'function', function: { name: 'commit', arguments: '{}' } }],
+      } }] }),
+    }
+    let store = new SqliteRunStore(path)
+    store.replaceToolPolicies('restart-agent', [{ toolName: 'commit', decision: 'approval_required' }])
+    let runtime = new MonitoringRuntime(pendingProvider)
+    runtime.registerAgent('restart-agent', agent)
+    let server = createMonitoringServer(runtime, { store })
+    const start = async () => {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    }
+    const close = async () => {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+    try {
+      let base = await start()
+      const { runId } = await (await fetch(`${base}/api/runs`, {
+        method: 'POST', body: JSON.stringify({ agentId: 'restart-agent', prompt: 'commit' }),
+      })).json() as { runId: string }
+      await vi.waitFor(() => expect(store.listApprovalRequests('pending')).toHaveLength(1))
+      const approvalId = store.listApprovalRequests('pending')[0].id
+      expect(tool).not.toHaveBeenCalled()
+      await close()
+
+      store = new SqliteRunStore(path)
+      const resumedProvider: AgentModelProvider = {
+        name: 'resumed', complete: vi.fn().mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'done' } }] }),
+      }
+      runtime = new MonitoringRuntime(resumedProvider)
+      runtime.registerAgent('restart-agent', agent)
+      server = createMonitoringServer(runtime, { store })
+      base = await start()
+      expect(await (await fetch(`${base}/api/runs/${runId}`)).json()).toMatchObject({ status: 'failed' })
+      expect((await fetch(`${base}/api/approvals`)).status).toBe(200)
+      expect(tool).not.toHaveBeenCalled()
+
+      const response = await fetch(`${base}/api/approvals/${approvalId}/approve`, { method: 'POST' })
+      expect(response.status).toBe(202)
+      expect((await fetch(`${base}/api/approvals/${approvalId}/approve`, { method: 'POST' })).status).toBe(409)
+      await vi.waitFor(() => expect(store.getApprovalRequest(approvalId)?.status).toBe('completed'))
+      expect(tool).toHaveBeenCalledOnce()
+      expect(store.listAuditEntries().some((entry) => entry.action === 'approval.execute' && entry.outcome === 'completed')).toBe(true)
+    } finally {
+      if (server.listening) await close()
       rmSync(dir, { recursive: true, force: true })
     }
   })

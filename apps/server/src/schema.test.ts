@@ -31,7 +31,7 @@ describe('SQLite schema migrations', () => {
       expect(store.getRun('run-1')?.output).toBe('old')
       store.close()
       const check = new DatabaseSync(path)
-      expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(2)
+      expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(3)
       check.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -92,7 +92,7 @@ describe('SQLite schema migrations', () => {
       await initial.set('global', 'fact', { value: 42 })
       initial.close()
       const v1 = new DatabaseSync(path)
-      v1.exec('DROP TABLE run_transcripts; PRAGMA user_version = 1')
+      v1.exec('DROP TABLE audit_entries; DROP TABLE approval_requests; DROP TABLE tool_policies; DROP TABLE run_transcripts; PRAGMA user_version = 1')
       v1.close()
       const migrated = new SqliteRunStore(path)
       expect(migrated.getRun('old')?.output).toBe('preserved')
@@ -106,26 +106,26 @@ describe('SQLite schema migrations', () => {
       })
       reopened.close()
       const db = new DatabaseSync(path)
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(2)
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(3)
       db.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   })
 
-  it('preserves version 1 and existing data if the version 2 migration fails', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'agent-ia-schema-v1-fail-'))
-    const path = join(dir, 'v1.db')
+  it('preserves version 2 and existing data if the version 3 migration fails', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-ia-schema-v2-fail-'))
+    const path = join(dir, 'v2.db')
     try {
       const initial = new SqliteRunStore(path)
       initial.saveRun({ runId: 'old', status: 'completed' })
       initial.close()
       const db = new DatabaseSync(path)
-      db.exec('PRAGMA user_version = 1')
+      db.exec('DROP TABLE audit_entries; DROP TABLE approval_requests; DROP TABLE tool_policies; CREATE TABLE approval_requests (wrong TEXT); PRAGMA user_version = 2')
       db.close()
       expect(() => new SqliteRunStore(path)).toThrow()
       const check = new DatabaseSync(path)
-      expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(1)
+      expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(2)
       expect(check.prepare('SELECT data FROM runs WHERE id = ?').get('old')?.data).toContain('completed')
       check.close()
     } finally {

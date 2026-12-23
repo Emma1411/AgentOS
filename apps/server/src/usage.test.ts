@@ -47,6 +47,7 @@ describe('persisted usage observations', () => {
       .mockResolvedValueOnce({ choices: [{ message: { role: 'assistant', content: 'done' } }] } as never)
     const provider: AgentModelProvider = { name: 'fake', complete }
     let store = new SqliteRunStore(path)
+    store.replaceToolPolicies('agent', [{ toolName: 'work', decision: 'allow' }])
     let runtime = new MonitoringRuntime(provider)
     runtime.registerAgent('agent', agent)
     let server = createMonitoringServer(runtime, { store })

@@ -2,12 +2,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { Agent, BudgetExceededError, BudgetUsageUnavailableError, MonitoringRuntime, createOpenAIClient, OpenAIModelProvider, type AgentMemoryStore, type AgentModelProvider, type AgentRunCheckpoint, type AgentRunOptions, type InMemoryRuntimeEventStore, type MonitoringRuntimeEvent, type RunBudget } from '@agent-ia/agents'
 import type { AddressInfo } from 'node:net'
 import { pathToFileURL } from 'node:url'
-import { SqliteRunStore, serializeMemoryValue, validMemoryIdentifier, type StoredRun } from './run-store.js'
+import { SqliteRunStore, serializeMemoryValue, validMemoryIdentifier, type ApprovalStatus, type StoredApprovalRequest, type StoredRun, type ToolDecision } from './run-store.js'
 import { PROVIDERS, isProviderId, listModels, providerForModel, publicProviders, validKey, type ModelProviderId } from './providers.js'
 import { SystemCredentialStore, type CredentialStore } from './credential-store.js'
 
 const MAX_BODY_BYTES = 16_384
 const MAX_FINISHED_RUNS = 100
+const APPROVAL_TTL_MS = 15 * 60 * 1000
 export type { ModelProviderId } from './providers.js'
 const DEFAULT_MODELS: Record<ModelProviderId, string> = { openai: PROVIDERS.openai.defaultModel, deepseek: PROVIDERS.deepseek.defaultModel }
 export interface ModelProviderConfiguration {
@@ -120,6 +121,9 @@ export function createMonitoringServer(
   const finished = new Map<string, true>()
   let serverClosed = false
   store.markInterrupted()
+  for (const approval of [...store.expirePendingApprovals(), ...store.markExecutingApprovalsIndeterminate()]) {
+    writeAudit(store, approval.status === 'expired' ? 'approval.expire' : 'approval.reconcile', approval.id, approval.status, { runId: approval.runId, toolName: approval.toolName })
+  }
   const savedProvider = store.getProviderSettings()
   if (config && savedProvider && isProviderId(savedProvider.provider) && typeof savedProvider.model === 'string' && savedProvider.model.trim()) {
     config.restoreSelection(savedProvider.provider, savedProvider.model)
@@ -138,6 +142,7 @@ export function createMonitoringServer(
   const unsubscribe = runtime.eventStore.subscribe((event) => {
     try { store.appendEvent(safeEvent(event)) } catch { console.error('Événement non enregistré.') }
   })
+  const approvalWaiters = new Map<string, (approved: boolean) => void>()
 
   const finish = (result: RunResult, messages?: unknown[]): void => {
     results.set(result.runId, result)
@@ -163,7 +168,7 @@ export function createMonitoringServer(
     }
   }
 
-  const launch = (runId: string, runOptions: Omit<AgentRunOptions, 'runId' | 'onCheckpoint' | 'onHistory'>): void => {
+  const launch = (runId: string, runOptions: Omit<AgentRunOptions, 'runId' | 'onCheckpoint' | 'onHistory' | 'authorizeToolCall' | 'onToolSettled'>, resumedApprovalId?: string): void => {
     results.set(runId, { runId, status: 'running' })
     config?.beginRun()
     let historyAvailable = true
@@ -172,12 +177,75 @@ export function createMonitoringServer(
       runId,
       onBeforeModelRequest: () => store.markCheckpointUnsafe(runId),
       onBeforeToolCall: () => store.markCheckpointUnsafe(runId),
+      authorizeToolCall: async ({ toolCall, agentId, arguments: args, messages, contextVariables, remainingTurns, budget, budgetConsumption, signal }) => {
+        const ownerAgentId = agentId ?? runOptions.agentId
+        const decision = store.getToolDecision(ownerAgentId, toolCall.function.name)
+        if (decision === 'allow') {
+          writeAudit(store, 'tool.authorize', `${runId}:${toolCall.id}`, 'allowed', { agentId: ownerAgentId, toolName: toolCall.function.name })
+          return true
+        }
+        if (decision !== 'approval_required') {
+          writeAudit(store, 'tool.authorize', `${runId}:${toolCall.id}`, 'denied', { agentId: ownerAgentId, toolName: toolCall.function.name, reason: decision ? 'policy' : 'no-rule' })
+          return false
+        }
+
+        let approval = store.getApprovalForToolCall(runId, toolCall.id)
+        if (!approval) {
+          const createdAt = new Date()
+          approval = {
+            id: crypto.randomUUID(), runId, agentId: ownerAgentId, toolCallId: toolCall.id,
+            toolName: toolCall.function.name, arguments: args, status: 'pending',
+            continuation: {
+              messages, contextVariables, remainingTurns, budget, budgetConsumption,
+              modelOverride: runOptions.modelOverride,
+            },
+            createdAt: createdAt.toISOString(), expiresAt: new Date(createdAt.getTime() + APPROVAL_TTL_MS).toISOString(),
+          }
+          store.createApprovalRequest(approval)
+          results.set(runId, { runId, status: 'waiting_approval' })
+          writeAudit(store, 'approval.request', approval.id, 'pending', { runId, agentId: ownerAgentId, toolName: approval.toolName })
+        }
+        if (approval.status !== 'pending') return approval.status === 'executing' && approval.id === resumedApprovalId
+        if (serverClosed) return false
+
+        const approved = await new Promise<boolean>((resolve) => {
+          const settle = (value: boolean) => {
+            clearTimeout(timeout)
+            signal.removeEventListener('abort', onAbort)
+            approvalWaiters.delete(approval!.id)
+            results.set(runId, { runId, status: 'running' })
+            resolve(value)
+          }
+          const onAbort = () => {
+            const cancelled = store.transitionApproval(approval!.id, 'pending', 'cancelled')
+            if (cancelled) writeAudit(store, 'approval.cancel', approval!.id, 'cancelled', { runId, toolName: approval!.toolName })
+            settle(false)
+          }
+          const timeout = setTimeout(() => {
+            const expired = store.transitionApproval(approval!.id, 'pending', 'expired')
+            if (expired) writeAudit(store, 'approval.expire', approval!.id, 'expired', { runId, toolName: approval!.toolName })
+            settle(false)
+          }, Math.max(0, Date.parse(approval!.expiresAt) - Date.now()))
+          approvalWaiters.set(approval!.id, settle)
+          signal.addEventListener('abort', onAbort, { once: true })
+          if (signal.aborted) onAbort()
+        })
+        return approved
+      },
       onHistory: (messages) => {
-        if (!historyAvailable) return
+        if (!historyAvailable || serverClosed) return
         try { store.savePartialTranscript(runId, messages) }
         catch {
           historyAvailable = false
           console.error('Historique partiel non enregistré.')
+        }
+      },
+      onToolSettled: ({ toolCall }) => {
+        const approval = resumedApprovalId
+          ? store.getApprovalRequest(resumedApprovalId)
+          : store.getApprovalForToolCall(runId, toolCall.id)
+        if (approval?.status === 'executing' && store.transitionApproval(approval.id, 'executing', 'completed')) {
+          writeAudit(store, 'approval.execute', approval.id, 'completed', { runId, toolName: approval.toolName })
         }
       },
       onCheckpoint: (checkpoint) => store.saveCheckpoint(runId, checkpoint),
@@ -364,6 +432,163 @@ export function createMonitoringServer(
         status,
         updatedAt,
       })))
+      return
+    }
+
+    const agentPermissions = url.pathname.match(/^\/api\/agents\/([a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})\/permissions$/i)
+    if (agentPermissions && ['GET', 'PUT'].includes(request.method ?? '')) {
+      const agentId = agentPermissions[1]
+      const entry = runtime.getAgent(agentId)
+      if (!entry) {
+        sendJson(response, 404, { error: 'Agent introuvable.' })
+        return
+      }
+      if (request.method === 'GET') {
+        try {
+          const policies = store.getToolPolicies(agentId)
+          const byName = new Map(policies.map((policy) => [policy.toolName, policy]))
+          sendJson(response, 200, {
+            agentId,
+            tools: entry.agent.functions.map((tool) => ({
+              toolName: tool.name,
+              decision: byName.get(tool.name)?.decision ?? 'deny',
+              updatedAt: byName.get(tool.name)?.updatedAt,
+            })),
+          })
+        } catch {
+          sendJson(response, 503, { error: 'Permissions indisponibles.' })
+        }
+        return
+      }
+      if (!/^application\/json\s*(?:;|$)/i.test(request.headers['content-type'] ?? '')) {
+        sendJson(response, 415, { error: 'Le type de contenu doit être application/json.' })
+        return
+      }
+      const body = await readJson(request, response)
+      if (!body) return
+      const toolNames = new Set(entry.agent.functions.map((tool) => tool.name))
+      const decisions = new Set<ToolDecision>(['allow', 'approval_required', 'deny'])
+      if (!Array.isArray(body.tools) || body.tools.length !== entry.agent.functions.length ||
+          !body.tools.every((item: unknown) => isRecord(item) && typeof item.toolName === 'string' && toolNames.has(item.toolName) && decisions.has(item.decision as ToolDecision)) ||
+          new Set(body.tools.map((item: { toolName: string }) => item.toolName)).size !== body.tools.length) {
+        sendJson(response, 400, { error: 'Chaque outil de l’agent doit avoir une décision valide unique.' })
+        return
+      }
+      try {
+        const policies = body.tools as Array<{ toolName: string; decision: ToolDecision }>
+        store.replaceToolPolicies(agentId, policies)
+        writeAudit(store, 'permissions.update', agentId, 'updated', { tools: policies.map(({ toolName, decision }) => ({ toolName, decision })) })
+        sendJson(response, 200, { agentId, tools: policies })
+      } catch {
+        sendJson(response, 503, { error: 'Enregistrement des permissions impossible.' })
+      }
+      return
+    }
+
+    if (request.method === 'GET' && url.pathname === '/api/approvals') {
+      const requestedStatus = url.searchParams.get('status') ?? 'pending'
+      const allowedStatuses = new Set<ApprovalStatus>(['pending', 'approved', 'rejected', 'expired', 'cancelled', 'executing', 'completed', 'indeterminate'])
+      if (!allowedStatuses.has(requestedStatus as ApprovalStatus) || url.searchParams.getAll('status').length > 1) {
+        sendJson(response, 400, { error: 'Statut d’approbation invalide.' })
+        return
+      }
+      try {
+        for (const expired of store.expirePendingApprovals()) {
+          writeAudit(store, 'approval.expire', expired.id, 'expired', { runId: expired.runId, toolName: expired.toolName })
+          approvalWaiters.get(expired.id)?.(false)
+        }
+        sendJson(response, 200, { approvals: store.listApprovalRequests(requestedStatus as ApprovalStatus).map(publicApproval) })
+      } catch {
+        sendJson(response, 503, { error: 'Demandes d’approbation indisponibles.' })
+      }
+      return
+    }
+
+    if (request.method === 'GET' && url.pathname === '/api/audit') {
+      const rawLimit = Number(url.searchParams.get('limit') ?? 100)
+      if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 500) {
+        sendJson(response, 400, { error: 'Limite de journal invalide.' })
+        return
+      }
+      try { sendJson(response, 200, { entries: store.listAuditEntries(rawLimit) }) }
+      catch { sendJson(response, 503, { error: 'Journal d’audit indisponible.' }) }
+      return
+    }
+
+    const approvalAction = url.pathname.match(/^\/api\/approvals\/([a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})\/(approve|reject)$/i)
+    if (request.method === 'POST' && approvalAction) {
+      const [, approvalId, action] = approvalAction
+      let approval: StoredApprovalRequest | undefined
+      try { approval = store.getApprovalRequest(approvalId) } catch {
+        sendJson(response, 503, { error: 'Demande d’approbation indisponible.' })
+        return
+      }
+      if (!approval) {
+        sendJson(response, 404, { error: 'Demande d’approbation introuvable.' })
+        return
+      }
+      if (approval.status !== 'pending') {
+        sendJson(response, 409, { error: 'Cette demande a déjà été traitée ou ne peut plus être exécutée.' })
+        return
+      }
+      if (Date.parse(approval.expiresAt) <= Date.now()) {
+        store.transitionApproval(approvalId, 'pending', 'expired')
+        writeAudit(store, 'approval.expire', approvalId, 'expired', { runId: approval.runId, toolName: approval.toolName })
+        approvalWaiters.get(approvalId)?.(false)
+        sendJson(response, 409, { error: 'Cette demande a expiré.' })
+        return
+      }
+      if (action === 'approve' && store.getToolDecision(approval.agentId, approval.toolName) !== 'approval_required') {
+        store.transitionApproval(approvalId, 'pending', 'cancelled')
+        writeAudit(store, 'approval.cancel', approvalId, 'cancelled', { reason: 'policy-changed', agentId: approval.agentId, toolName: approval.toolName })
+        approvalWaiters.get(approvalId)?.(false)
+        sendJson(response, 409, { error: 'La permission a changé; cette demande ne peut plus être approuvée.' })
+        return
+      }
+      const decision = action === 'approve' ? 'approved' : 'rejected'
+      if (!store.transitionApproval(approvalId, 'pending', decision)) {
+        sendJson(response, 409, { error: 'Cette demande a déjà été traitée.' })
+        return
+      }
+      writeAudit(store, `approval.${action}`, approvalId, decision, { runId: approval.runId, agentId: approval.agentId, toolName: approval.toolName })
+      const waiter = approvalWaiters.get(approvalId)
+      if (waiter) {
+        if (action === 'approve') store.transitionApproval(approvalId, 'approved', 'executing')
+        waiter(action === 'approve')
+        sendJson(response, 202, { approvalId, status: action === 'approve' ? 'executing' : 'rejected' })
+        return
+      }
+      const continuation = approval.continuation
+      const remainingTurns = continuation.remainingTurns
+      const registered = runtime.getAgent(approval.agentId)
+      const tool = registered?.agent.functions.find((item) => item.name === approval.toolName)
+      if (!registered || !tool || !Number.isInteger(remainingTurns) || (remainingTurns as number) < 1 || !Array.isArray(continuation.messages) || !isRecord(continuation.contextVariables)) {
+        store.transitionApproval(approvalId, decision, 'indeterminate')
+        writeAudit(store, 'approval.resume', approvalId, 'indeterminate', { reason: 'continuation-unavailable' })
+        sendJson(response, 409, { error: 'La continuation n’est plus disponible après redémarrage.' })
+        return
+      }
+      const runId = crypto.randomUUID()
+      try {
+        store.saveRunWithPartialTranscript({ runId, status: 'running' }, continuation.messages)
+        if (action === 'approve') store.transitionApproval(approvalId, 'approved', 'executing')
+      } catch {
+        sendJson(response, 503, { error: 'Reprise de la demande impossible.' })
+        return
+      }
+      launch(runId, {
+        agentId: approval.agentId,
+        messages: continuation.messages as AgentRunOptions['messages'],
+        contextVariables: continuation.contextVariables,
+        maxTurns: remainingTurns as number,
+        budget: isRecord(continuation.budget) ? continuation.budget as RunBudget : undefined,
+        budgetConsumption: isRecord(continuation.budgetConsumption) ? continuation.budgetConsumption as unknown as AgentRunOptions['budgetConsumption'] : undefined,
+        modelOverride: typeof continuation.modelOverride === 'string' ? continuation.modelOverride : undefined,
+        ...(action === 'approve'
+          ? { resumeApprovedTool: { id: approval.toolCallId, function: { name: approval.toolName, arguments: JSON.stringify(approval.arguments) } } }
+          : { resumeRejectedTool: { toolCallId: approval.toolCallId, toolName: approval.toolName } }),
+      }, approvalId)
+      sendJson(response, 202, { approvalId, runId, status: action === 'approve' ? 'approved' : 'rejected' })
       return
     }
 
@@ -657,6 +882,8 @@ export function createMonitoringServer(
   server.once('close', () => {
     serverClosed = true
     unsubscribe()
+    for (const waiter of approvalWaiters.values()) waiter(false)
+    approvalWaiters.clear()
     if (!options.store) store.close()
   })
   return server
@@ -666,6 +893,32 @@ function setCommonHeaders(response: ServerResponse): void {
   response.setHeader('content-type', 'application/json; charset=utf-8')
   response.setHeader('x-content-type-options', 'nosniff')
   response.setHeader('cache-control', 'no-store')
+}
+
+function writeAudit(store: SqliteRunStore, action: string, subject: string, outcome: string, details: Record<string, unknown>): void {
+  store.appendAuditEntry({
+    id: crypto.randomUUID(), actor: 'local-user', action, subject, outcome,
+    createdAt: new Date().toISOString(), details,
+  })
+}
+
+function publicApproval(approval: StoredApprovalRequest): Omit<StoredApprovalRequest, 'continuation' | 'arguments'> & { arguments: Record<string, unknown> } {
+  return {
+    id: approval.id, runId: approval.runId, agentId: approval.agentId, toolCallId: approval.toolCallId,
+    toolName: approval.toolName, arguments: maskSensitiveArguments(approval.arguments), status: approval.status,
+    createdAt: approval.createdAt, expiresAt: approval.expiresAt,
+    ...(approval.decidedAt ? { decidedAt: approval.decidedAt } : {}),
+  }
+}
+
+function maskSensitiveArguments(value: Record<string, unknown>): Record<string, unknown> {
+  const mask = (item: unknown, key = ''): unknown => {
+    if (/(?:secret|token|password|passwd|api[_-]?key|authorization|credential)/i.test(key)) return '[REDACTED]'
+    if (Array.isArray(item)) return item.map((child) => mask(child))
+    if (!isRecord(item)) return item
+    return Object.fromEntries(Object.entries(item).map(([childKey, child]) => [childKey, mask(child, childKey)]))
+  }
+  return mask(value) as Record<string, unknown>
 }
 
 function sendJson(response: ServerResponse, statusCode: number, body: unknown): void {
