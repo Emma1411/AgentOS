@@ -274,6 +274,13 @@ export class AgentRuntime {
         await options.onHistory?.(structuredClone(history))
         await options.onToolSettled?.({ toolCall, result: structuredClone(result.messages as RuntimeMessage[]) })
         this.publish(runId, result.messages[0]?.content?.startsWith('Error:') ? 'tool.failed' : 'tool.completed', activeAgent.name, undefined, { toolName: tool.name })
+        if (result.agent && result.agent !== activeAgent) {
+          tracker.useHandoff()
+          const previousAgent = activeAgent
+          activeAgent = result.agent
+          this.publish(runId, 'agent.handoff', activeAgent.name, undefined, { from: previousAgent.name, to: activeAgent.name })
+          this.publish(runId, 'agent.started', activeAgent.name)
+        }
       } else if (options.resumeRejectedTool) {
         history.push({
           role: 'tool',
@@ -284,7 +291,7 @@ export class AgentRuntime {
         await options.onHistory?.(structuredClone(history))
       }
 
-      for (let turn = 0; turn < maxTurns; turn += 1) {
+      for (let turn = options.resumeApprovedTool || options.resumeRejectedTool ? 1 : 0; turn < maxTurns; turn += 1) {
         await this.waitUntilRunning(control)
         this.throwIfAborted(control.controller.signal)
         tracker.assertCanContinue()
