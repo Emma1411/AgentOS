@@ -7,7 +7,7 @@ Espace de travail pour faire évoluer progressivement une bibliothèque TypeScri
 ## Structure
 
 - `apps/dashboard` — interface React + TypeScript + Vite, actuellement un squelette visuel sans connexion au moteur.
-- `packages/agents` — emplacement prévu pour intégrer et faire évoluer le paquet TypeScript amont de façon contrôlée.
+- `packages/agents` — première reprise attribuée des types amont, avec tests et scripts de paquet ; les autres parties du moteur seront évaluées séparément.
 
 ## Prérequis et démarrage
 
@@ -25,8 +25,8 @@ Les contrôles locaux sont `npm run lint`, `npm run typecheck`, `npm test` et `n
 
 ## Contrôle des changements
 
-Les pull requests devront passer les vérifications CI (lint, typage, tests, build et audit des dépendances) avant fusion. Aucune publication ou étape de déploiement n’est configurée.
+Les pull requests devront passer les vérifications CI (lint, typage, tests, build et audit des dépendances) avant fusion. Les mêmes scripts couvrent les workspaces du front et du paquet. Aucune publication ou étape de déploiement n’est configurée.
 
 ## Licence et attribution
 
-Le moteur repris depuis Plurality AI reste soumis aux conditions de la licence Apache-2.0, notamment la conservation du texte de licence, des notices applicables et des indications de modification. La licence définitive du dépôt et les notices seront finalisées lors de l’import de la première partie du code amont.
+Le code repris depuis Plurality AI reste soumis aux conditions de la licence Apache-2.0, notamment la conservation du texte de licence, des notices applicables et des indications de modification. Le fichier [`LICENSE`](LICENSE) et le [`NOTICE`](NOTICE) conservent cette attribution.
