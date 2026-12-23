@@ -3,6 +3,7 @@ export * from './util.js'
 export * from './tool-executor.js'
 export * from './openai-adapter.js'
 export * from './runtime.js'
+export * from './budget.js'
 export * from './providers/openai-provider.js'
 export {
 	MonitoringRuntime,

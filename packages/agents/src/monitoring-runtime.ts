@@ -7,6 +7,7 @@
 import OpenAI from 'openai'
 import type { ChatCompletion, ChatCompletionMessageParam } from 'openai/resources/chat/completions'
 import { Agent, Response } from './types.js'
+import type { RunBudget } from './budget.js'
 import { requestCompletion } from './openai-adapter.js'
 import {
   AgentRuntime,
@@ -131,6 +132,7 @@ export interface AgentRunOptions {
   runId?: string
   timeoutMs?: number
   maxRetries?: number
+  budget?: RunBudget
   signal?: AbortSignal
 }
 
@@ -301,6 +303,7 @@ export class MonitoringRuntime {
         debug: options.debug,
         timeoutMs: options.timeoutMs,
         maxRetries: options.maxRetries,
+        budget: options.budget,
         signal: options.signal,
       }
       const handle = runtime.start(runOptions)
@@ -461,9 +464,9 @@ export class AgentWorkflow {
   }
 }
 
-export function createOpenAIClient(apiKey?: string): OpenAI {
+export function createOpenAIClient(apiKey?: string, baseURL?: string): OpenAI {
   if (!apiKey && !process.env.OPENAI_API_KEY) {
     throw new Error('OpenAI API key not found. Set OPENAI_API_KEY or pass a key explicitly.')
   }
-  return new OpenAI({ apiKey: apiKey ?? process.env.OPENAI_API_KEY })
+  return new OpenAI({ apiKey: apiKey ?? process.env.OPENAI_API_KEY, ...(baseURL ? { baseURL } : {}) })
 }

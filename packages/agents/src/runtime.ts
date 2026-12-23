@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Agent, Response, type AgentFunction } from './types.js'
 import { executeToolCalls, type AgentToolCall } from './tool-executor.js'
+import { BudgetExceededError, BudgetTracker, type RunBudget } from './budget.js'
 
 export type RunStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled'
 
@@ -73,6 +74,7 @@ export interface RunOptions {
   debug?: boolean
   timeoutMs?: number
   maxRetries?: number
+  budget?: RunBudget
   signal?: AbortSignal
 }
 
@@ -204,6 +206,9 @@ export class AgentRuntime {
     const initialMessages = structuredClone(options.messages)
     const history = structuredClone(options.messages)
     const maxTurns = options.maxTurns ?? 8
+    let tracker: BudgetTracker
+    let durationTimer: ReturnType<typeof setTimeout> | undefined
+    let finished = false
     control.snapshot = () => new Response({
       messages: structuredClone(history.slice(initialMessages.length)),
       agent: activeAgent,
@@ -212,6 +217,13 @@ export class AgentRuntime {
 
     try {
       if (!Number.isInteger(maxTurns) || maxTurns < 1) throw new Error('maxTurns must be a positive integer')
+      tracker = new BudgetTracker(options.budget)
+      if (options.budget?.maxDurationMs !== undefined) {
+        durationTimer = setTimeout(() => {
+          control.controller.abort(new BudgetExceededError('duration'))
+          control.openResumeGate?.()
+        }, options.budget.maxDurationMs)
+      }
       control.status = 'running'
       this.publish(runId, 'run.started', activeAgent.name)
       this.publish(runId, 'agent.started', activeAgent.name)
@@ -219,9 +231,11 @@ export class AgentRuntime {
       for (let turn = 0; turn < maxTurns; turn += 1) {
         await this.waitUntilRunning(control)
         this.throwIfAborted(control.controller.signal)
+        tracker.assertCanContinue()
         this.publish(runId, 'model.requested', activeAgent.name, undefined, { turn: turn + 1 })
         const modelStartedAt = Date.now()
         const completion = await this.completeWithRetry(runId, options, activeAgent, history, contextVariables, control, turn)
+        tracker.addTokens(completion.usage?.promptTokens, completion.usage?.completionTokens)
         await this.waitUntilRunning(control)
         this.throwIfAborted(control.controller.signal)
         this.publish(runId, 'model.completed', activeAgent.name, Date.now() - modelStartedAt, {
@@ -233,20 +247,27 @@ export class AgentRuntime {
         const assistantMessage: RuntimeMessage = { ...completion.message, role: 'assistant', sender: activeAgent.name }
         history.push(assistantMessage)
         const toolCalls = assistantMessage.tool_calls
-        if (options.executeTools === false || !toolCalls?.length) break
+        if (options.executeTools === false || !toolCalls?.length) {
+          finished = true
+          break
+        }
+        const turnAgent = activeAgent
 
         for (const toolCall of toolCalls) {
           await this.waitUntilRunning(control)
           this.throwIfAborted(control.controller.signal)
+          tracker.assertCanContinue()
+          tracker.useToolCall()
           const toolName = toolCall.function.name
-          this.publish(runId, 'tool.started', activeAgent.name, undefined, { toolName })
+          this.publish(runId, 'tool.started', turnAgent.name, undefined, { toolName })
           const toolStartedAt = Date.now()
-          const tool = activeAgent.functions.find((item: AgentFunction) => item.name === toolName)
+          const tool = turnAgent.functions.find((item: AgentFunction) => item.name === toolName)
           const result = executeToolCalls([toolCall], tool ? [tool] : [], contextVariables, options.debug)
           history.push(...result.messages as RuntimeMessage[])
           this.mergeContext(contextVariables, result.context_variables)
-          this.publish(runId, result.messages[0]?.content?.startsWith('Error:') ? 'tool.failed' : 'tool.completed', activeAgent.name, Date.now() - toolStartedAt, { toolName })
+          this.publish(runId, result.messages[0]?.content?.startsWith('Error:') ? 'tool.failed' : 'tool.completed', turnAgent.name, Date.now() - toolStartedAt, { toolName })
           if (result.agent && result.agent !== activeAgent) {
+            tracker.useHandoff()
             const previousAgent = activeAgent
             activeAgent = result.agent
             this.publish(runId, 'agent.handoff', activeAgent.name, undefined, { from: previousAgent.name, to: activeAgent.name })
@@ -255,6 +276,7 @@ export class AgentRuntime {
         }
       }
 
+      if (!finished) throw new BudgetExceededError('turns')
       this.throwIfAborted(control.controller.signal)
       control.status = 'completed'
       this.publish(runId, 'run.completed', activeAgent.name, Date.now() - startedAt)
@@ -268,17 +290,20 @@ export class AgentRuntime {
         }),
       }
     } catch (error) {
-      if (control.controller.signal.aborted) {
+      const reason = control.controller.signal.reason
+      if (control.controller.signal.aborted && !(reason instanceof BudgetExceededError)) {
         control.status = 'cancelled'
         this.publish(runId, 'run.cancelled', activeAgent.name, Date.now() - startedAt)
       } else {
         control.status = 'failed'
         this.publish(runId, 'run.failed', activeAgent.name, Date.now() - startedAt, {
           error: error instanceof Error ? error.name : 'Unknown runtime error',
+          ...(error instanceof BudgetExceededError ? { limit: error.limit } : {}),
         })
       }
       throw error
     } finally {
+      if (durationTimer !== undefined) clearTimeout(durationTimer)
       if (control.externalSignal && control.externalAbortListener) {
         control.externalSignal.removeEventListener('abort', control.externalAbortListener)
       }
