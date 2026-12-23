@@ -113,7 +113,7 @@ describe('requestCompletion', () => {
         { role: 'system', content: 'You are a helpful agent.' },
         { role: 'user', content: 'hello' },
       ],
-    }))
+    }), { signal: undefined })
   })
 
   it('sends a streaming request through the injected SDK client', async () => {
@@ -125,6 +125,6 @@ describe('requestCompletion', () => {
       stream: true,
     })
 
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ stream: true }))
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ stream: true }), { signal: undefined })
   })
 })

@@ -1,0 +1,383 @@
+import { randomUUID } from 'node:crypto'
+import { Agent, Response, type AgentFunction } from './types.js'
+import { executeToolCalls, type AgentToolCall } from './tool-executor.js'
+
+export type RunStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled'
+
+export type RuntimeEventType =
+  | 'run.started'
+  | 'run.paused'
+  | 'run.resumed'
+  | 'run.completed'
+  | 'run.failed'
+  | 'run.cancelled'
+  | 'agent.started'
+  | 'agent.handoff'
+  | 'model.requested'
+  | 'model.completed'
+  | 'model.retry'
+  | 'tool.started'
+  | 'tool.completed'
+  | 'tool.failed'
+
+export interface RuntimeEvent {
+  id: string
+  runId: string
+  type: RuntimeEventType
+  timestamp: string
+  agentId?: string
+  toolName?: string
+  durationMs?: number
+  inputTokens?: number
+  outputTokens?: number
+  metadata?: Record<string, string | number | boolean | null>
+}
+
+export interface RuntimeEventSink {
+  publish(event: RuntimeEvent): void
+}
+
+export interface RuntimeMessage {
+  role: string
+  content?: string | null
+  tool_calls?: AgentToolCall[] | null
+  [key: string]: unknown
+}
+
+export interface ModelRequest {
+  agent: Agent
+  messages: RuntimeMessage[]
+  contextVariables: Record<string, unknown>
+  modelOverride?: string
+  signal: AbortSignal
+}
+
+export interface ModelResult {
+  message: RuntimeMessage
+  usage?: { promptTokens?: number; completionTokens?: number }
+  model?: string
+}
+
+export interface ModelProvider {
+  complete(request: ModelRequest): Promise<ModelResult>
+}
+
+export interface RunOptions {
+  agent: Agent
+  messages: RuntimeMessage[]
+  contextVariables?: Record<string, unknown>
+  modelOverride?: string
+  maxTurns?: number
+  executeTools?: boolean
+  debug?: boolean
+  timeoutMs?: number
+  maxRetries?: number
+  signal?: AbortSignal
+}
+
+export interface RunResult {
+  runId: string
+  response: Response
+  status: 'completed'
+}
+
+export interface RunHandle {
+  id: string
+  readonly status: RunStatus
+  readonly promise: Promise<RunResult>
+  pause(): void
+  resume(): void
+  cancel(reason?: string): void
+}
+
+/** Small in-memory event sink. Production persistence/transport can implement RuntimeEventSink. */
+export class InMemoryEventStore implements RuntimeEventSink {
+  private readonly events: RuntimeEvent[] = []
+  private readonly listeners = new Set<(event: RuntimeEvent) => void>()
+
+  publish(event: RuntimeEvent): void {
+    this.events.push({ ...event, metadata: event.metadata ? { ...event.metadata } : undefined })
+    for (const listener of this.listeners) {
+      try {
+        listener(event)
+      } catch {
+        // A broken monitoring consumer must not interrupt an agent run.
+      }
+    }
+  }
+
+  list(runId?: string): RuntimeEvent[] {
+    return this.events
+      .filter((event) => runId === undefined || event.runId === runId)
+      .map((event) => ({ ...event, metadata: event.metadata ? { ...event.metadata } : undefined }))
+  }
+
+  subscribe(listener: (event: RuntimeEvent) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+}
+
+interface RunControl {
+  status: RunStatus
+  controller: AbortController
+  paused: boolean
+  externalSignal?: AbortSignal
+  externalAbortListener?: () => void
+  resumeGate?: Promise<void>
+  openResumeGate?: () => void
+}
+
+/** Provider-agnostic, in-process agent runtime with bounded turns and observable lifecycle events. */
+export class AgentRuntime {
+  private readonly controls = new Map<string, RunControl>()
+
+  constructor(
+    private readonly provider: ModelProvider,
+    private readonly events: RuntimeEventSink = new InMemoryEventStore(),
+  ) {}
+
+  start(options: RunOptions): RunHandle {
+    const id = randomUUID()
+    const controller = new AbortController()
+    const control: RunControl = { status: 'queued', controller, paused: false, externalSignal: options.signal }
+    this.controls.set(id, control)
+
+    if (options.signal) {
+      if (options.signal.aborted) controller.abort(options.signal.reason)
+      else {
+        control.externalAbortListener = () => controller.abort(options.signal?.reason)
+        options.signal.addEventListener('abort', control.externalAbortListener, { once: true })
+      }
+    }
+
+    const handle: RunHandle = {
+      id,
+      get status() { return control.status },
+      promise: this.execute(id, options, control),
+      pause: () => this.pause(id),
+      resume: () => this.resume(id),
+      cancel: (reason) => this.cancel(id, reason),
+    }
+    return handle
+  }
+
+  pause(runId: string): void {
+    const control = this.getControl(runId)
+    if (control.status !== 'running' || control.paused) return
+    control.paused = true
+    control.status = 'paused'
+    control.resumeGate = new Promise((resolve) => { control.openResumeGate = resolve })
+    this.publish(runId, 'run.paused')
+  }
+
+  resume(runId: string): void {
+    const control = this.getControl(runId)
+    if (!control.paused) return
+    control.paused = false
+    control.status = 'running'
+    control.openResumeGate?.()
+    control.resumeGate = undefined
+    control.openResumeGate = undefined
+    this.publish(runId, 'run.resumed')
+  }
+
+  cancel(runId: string, reason = 'Run cancelled by caller'): void {
+    const control = this.getControl(runId)
+    if (['completed', 'failed', 'cancelled'].includes(control.status)) return
+    control.controller.abort(new Error(reason))
+    control.openResumeGate?.()
+  }
+
+  private async execute(runId: string, options: RunOptions, control: RunControl): Promise<RunResult> {
+    const startedAt = Date.now()
+    let activeAgent = options.agent
+    const contextVariables = { ...(options.contextVariables ?? {}) }
+    const initialMessages = structuredClone(options.messages)
+    const history = structuredClone(options.messages)
+    const maxTurns = options.maxTurns ?? 8
+
+    try {
+      if (!Number.isInteger(maxTurns) || maxTurns < 1) throw new Error('maxTurns must be a positive integer')
+      control.status = 'running'
+      this.publish(runId, 'run.started', activeAgent.name)
+      this.publish(runId, 'agent.started', activeAgent.name)
+
+      for (let turn = 0; turn < maxTurns; turn += 1) {
+          await this.waitUntilRunning(control)
+        this.throwIfAborted(control.controller.signal)
+        this.publish(runId, 'model.requested', activeAgent.name, undefined, { turn: turn + 1 })
+        const modelStartedAt = Date.now()
+        const completion = await this.completeWithRetry(runId, options, activeAgent, history, contextVariables, control, turn)
+        await this.waitUntilRunning(control)
+        this.throwIfAborted(control.controller.signal)
+        this.publish(runId, 'model.completed', activeAgent.name, Date.now() - modelStartedAt, {
+          ...(completion.usage?.promptTokens === undefined ? {} : { inputTokens: completion.usage.promptTokens }),
+          ...(completion.usage?.completionTokens === undefined ? {} : { outputTokens: completion.usage.completionTokens }),
+          ...(completion.model === undefined ? {} : { model: completion.model }),
+        })
+
+        const assistantMessage: RuntimeMessage = { ...completion.message, role: 'assistant', sender: activeAgent.name }
+        history.push(assistantMessage)
+        const toolCalls = assistantMessage.tool_calls
+        if (options.executeTools === false || !toolCalls?.length) break
+
+        for (const toolCall of toolCalls) {
+          await this.waitUntilRunning(control)
+          this.throwIfAborted(control.controller.signal)
+          const toolName = toolCall.function.name
+          this.publish(runId, 'tool.started', activeAgent.name, undefined, { toolName })
+          const toolStartedAt = Date.now()
+          const tool = activeAgent.functions.find((item: AgentFunction) => item.name === toolName)
+          const result = executeToolCalls([toolCall], tool ? [tool] : [], contextVariables, options.debug)
+          history.push(...result.messages as RuntimeMessage[])
+          this.mergeContext(contextVariables, result.context_variables)
+          this.publish(runId, result.messages[0]?.content?.startsWith('Error:') ? 'tool.failed' : 'tool.completed', activeAgent.name, Date.now() - toolStartedAt, { toolName })
+          if (result.agent && result.agent !== activeAgent) {
+            const previousAgent = activeAgent
+            activeAgent = result.agent
+            this.publish(runId, 'agent.handoff', activeAgent.name, undefined, { from: previousAgent.name, to: activeAgent.name })
+            this.publish(runId, 'agent.started', activeAgent.name)
+          }
+        }
+      }
+
+      this.throwIfAborted(control.controller.signal)
+      control.status = 'completed'
+      this.publish(runId, 'run.completed', activeAgent.name, Date.now() - startedAt)
+      return {
+        runId,
+        status: 'completed',
+        response: new Response({
+          messages: history.slice(initialMessages.length),
+          agent: activeAgent,
+          context_variables: contextVariables,
+        }),
+      }
+    } catch (error) {
+      if (control.controller.signal.aborted) {
+        control.status = 'cancelled'
+        this.publish(runId, 'run.cancelled', activeAgent.name, Date.now() - startedAt)
+      } else {
+        control.status = 'failed'
+        this.publish(runId, 'run.failed', activeAgent.name, Date.now() - startedAt, {
+          error: error instanceof Error ? error.name : 'Unknown runtime error',
+        })
+      }
+      throw error
+    } finally {
+      if (control.externalSignal && control.externalAbortListener) {
+        control.externalSignal.removeEventListener('abort', control.externalAbortListener)
+      }
+      this.controls.delete(runId)
+    }
+  }
+
+  private async waitUntilRunning(control: RunControl): Promise<void> {
+    while (control.paused) {
+      await control.resumeGate
+      this.throwIfAborted(control.controller.signal)
+    }
+    if (control.status === 'queued') control.status = 'running'
+  }
+
+  private async completeWithRetry(
+    runId: string,
+    options: RunOptions,
+    agent: Agent,
+    messages: RuntimeMessage[],
+    contextVariables: Record<string, unknown>,
+    control: RunControl,
+    turn: number,
+  ): Promise<ModelResult> {
+    const retries = options.maxRetries ?? 0
+    if (!Number.isInteger(retries) || retries < 0 || retries > 5) {
+      throw new Error('maxRetries must be an integer between 0 and 5')
+    }
+    if (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 1)) {
+      throw new Error('timeoutMs must be a positive integer')
+    }
+
+    for (let attempt = 0; ; attempt += 1) {
+      await this.waitUntilRunning(control)
+      this.throwIfAborted(control.controller.signal)
+      const requestController = new AbortController()
+      const abortFromRun = () => requestController.abort(control.controller.signal.reason)
+      control.controller.signal.addEventListener('abort', abortFromRun, { once: true })
+      const timeout = options.timeoutMs === undefined
+        ? undefined
+        : setTimeout(() => requestController.abort(new Error('Model request timed out')), options.timeoutMs)
+
+      try {
+        const result = await this.awaitWithAbort(this.provider.complete({
+          agent,
+          messages,
+          contextVariables,
+          modelOverride: options.modelOverride,
+          signal: requestController.signal,
+        }), requestController.signal)
+        this.throwIfAborted(control.controller.signal)
+        return result
+      } catch (error) {
+        this.throwIfAborted(control.controller.signal)
+        if (requestController.signal.aborted && options.timeoutMs !== undefined) {
+          throw new Error('Model request timed out')
+        }
+        if (attempt >= retries) throw error
+        this.publish(runId, 'model.retry', agent.name, undefined, { turn: turn + 1, attempt: attempt + 1 })
+        await new Promise<void>((resolve) => setTimeout(resolve, Math.min(250 * 2 ** attempt, 2_000)))
+      } finally {
+        control.controller.signal.removeEventListener('abort', abortFromRun)
+        if (timeout !== undefined) clearTimeout(timeout)
+      }
+    }
+  }
+
+  private awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) return Promise.reject(signal.reason ?? new Error('Operation aborted'))
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason ?? new Error('Operation aborted'))
+      signal.addEventListener('abort', onAbort, { once: true })
+      promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
+    })
+  }
+
+  private getControl(runId: string): RunControl {
+    const control = this.controls.get(runId)
+    if (!control) throw new Error(`Unknown or finished run: ${runId}`)
+    return control
+  }
+
+  private throwIfAborted(signal: AbortSignal): void {
+    if (signal.aborted) throw signal.reason ?? new Error('Run cancelled')
+  }
+
+  private mergeContext(target: Record<string, unknown>, updates: Record<string, unknown>): void {
+    for (const [key, value] of Object.entries(updates)) {
+      if (key !== '__proto__' && key !== 'prototype' && key !== 'constructor') target[key] = value
+    }
+  }
+
+  private publish(
+    runId: string,
+    type: RuntimeEventType,
+    agentId?: string,
+    durationMs?: number,
+    metadata?: RuntimeEvent['metadata'],
+  ): void {
+    const { toolName, inputTokens, outputTokens, ...safeMetadata } = metadata ?? {}
+    const event: RuntimeEvent = {
+      id: randomUUID(),
+      runId,
+      type,
+      timestamp: new Date().toISOString(),
+      agentId,
+      durationMs,
+      toolName: typeof toolName === 'string' ? toolName : undefined,
+      inputTokens: typeof inputTokens === 'number' ? inputTokens : undefined,
+      outputTokens: typeof outputTokens === 'number' ? outputTokens : undefined,
+      metadata: Object.keys(safeMetadata).length > 0 ? safeMetadata : undefined,
+    }
+    this.events.publish(event)
+  }
+}

@@ -8,9 +8,11 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run build --workspace @agent-ia/agents && npm run build --workspace @agent-ia/server && npm run build --workspace @agent-ia/dashboard",
     "lint": "npm run lint --workspaces --if-present",
+    "pretypecheck": "npm run build --workspace @agent-ia/agents",
     "typecheck": "npm run typecheck --workspaces --if-present",
+    "pretest": "npm run build --workspace @agent-ia/agents",
     "test": "npm run test --workspaces --if-present",
     "check": "npm run lint && npm run typecheck && npm test && npm run build"
   },

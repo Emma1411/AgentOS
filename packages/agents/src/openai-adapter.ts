@@ -25,6 +25,7 @@ export interface CompletionRequestOptions {
   modelOverride?: string
   stream?: boolean
   debug?: boolean
+  signal?: AbortSignal
 }
 
 /** Build an OpenAI chat-completions payload without mutating agent descriptors or history. */
@@ -83,25 +84,25 @@ export function buildCompletionRequest(options: CompletionRequestOptions): ChatC
 export function requestCompletion(
   client: OpenAI,
   options: CompletionRequestOptions & { stream: true },
-): ReturnType<OpenAI['chat']['completions']['create']>
+): Promise<Awaited<ReturnType<OpenAI['chat']['completions']['create']>>>
 export function requestCompletion(
   client: OpenAI,
   options: CompletionRequestOptions & { stream?: false },
-): ReturnType<OpenAI['chat']['completions']['create']>
+): Promise<Awaited<ReturnType<OpenAI['chat']['completions']['create']>>>
 export function requestCompletion(
   client: OpenAI,
   options: CompletionRequestOptions,
-): ReturnType<OpenAI['chat']['completions']['create']> {
+): Promise<Awaited<ReturnType<OpenAI['chat']['completions']['create']>>> {
   const request = buildCompletionRequest(options)
   if (options.stream) {
     return client.chat.completions.create({
       ...request,
       stream: true,
-    } as ChatCompletionCreateParamsStreaming)
+    } as ChatCompletionCreateParamsStreaming, { signal: options.signal }) as Promise<Awaited<ReturnType<OpenAI['chat']['completions']['create']>>>
   }
 
   return client.chat.completions.create({
     ...request,
     stream: false,
-  } as ChatCompletionCreateParamsNonStreaming)
+  } as ChatCompletionCreateParamsNonStreaming, { signal: options.signal }) as Promise<Awaited<ReturnType<OpenAI['chat']['completions']['create']>>>
 }

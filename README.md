@@ -7,7 +7,8 @@ Espace de travail pour faire évoluer progressivement une bibliothèque TypeScri
 ## Structure
 
 - `apps/dashboard` — interface React + TypeScript + Vite, actuellement un squelette visuel sans connexion au moteur.
-- `packages/agents` — première reprise attribuée des types amont, avec tests et scripts de paquet ; les autres parties du moteur seront évaluées séparément.
+- `apps/server` — API de supervision expérimentale, limitée à l’interface locale, non connectée au dashboard.
+- `packages/agents` — runtime backend modulaire, fournisseur OpenAI, exécution des outils et événements en mémoire ; voir sa documentation pour les limites actuelles.
 
 ## Prérequis et démarrage
 
@@ -22,6 +23,8 @@ npm run dev --workspace @agent-ia/dashboard
 ```
 
 Les contrôles locaux sont `npm run lint`, `npm run typecheck`, `npm test` et `npm run build`.
+
+Le serveur expérimental se lance avec `npm run dev --workspace @agent-ia/server` après configuration de la variable d’environnement `OPENAI_API_KEY`. Il écoute uniquement sur `127.0.0.1` (port 8787 par défaut). Il ne fournit ni authentification ni persistance : ne pas l’exposer à un réseau ou à des utilisateurs non fiables. Les origines navigateur différentes de l’adresse du serveur sont refusées ; le dashboard n’est pas encore connecté.
 
 ## Contrôle des changements
 
