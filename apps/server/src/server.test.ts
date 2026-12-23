@@ -1155,6 +1155,63 @@ describe('persistance SQLite', () => {
     }
   })
 
+  it('interrompt le run à la fermeture et refuse une reprise multi-outils incomplète', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-ia-approval-multiple-'))
+    const path = join(dir, 'runs.db')
+    const first = vi.fn(() => 'first')
+    const second = vi.fn(() => 'second')
+    const agent = new Agent({ functions: [
+      { name: 'first', descriptor: { name: 'first', description: 'First', parameters: {} }, func: first },
+      { name: 'second', descriptor: { name: 'second', description: 'Second', parameters: {} }, func: second },
+    ] })
+    const complete = vi.fn<AgentModelProvider['complete']>().mockResolvedValue({ choices: [{ message: {
+      role: 'assistant', content: null, tool_calls: [
+        { id: 'first-call', type: 'function', function: { name: 'first', arguments: '{}' } },
+        { id: 'second-call', type: 'function', function: { name: 'second', arguments: '{}' } },
+      ],
+    } }] } as never)
+    let store = new SqliteRunStore(path)
+    store.replaceToolPolicies('agent', [{ toolName: 'first', decision: 'approval_required' }, { toolName: 'second', decision: 'allow' }])
+    let runtime = new MonitoringRuntime({ name: 'fake', complete })
+    runtime.registerAgent('agent', agent)
+    let server = createMonitoringServer(runtime, { store })
+    const start = async () => {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    }
+    const close = async () => {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+    try {
+      let base = await start()
+      const { runId } = await (await fetch(`${base}/api/runs`, {
+        method: 'POST', body: JSON.stringify({ agentId: 'agent', prompt: 'call both' }),
+      })).json() as { runId: string }
+      await vi.waitFor(() => expect(store.listApprovalRequests('pending')).toHaveLength(1))
+      const approvalId = store.listApprovalRequests('pending')[0].id
+      await close()
+      await vi.waitFor(() => expect(runtime.getRunStatus(runId)).toBe('stopped'))
+      expect(first).not.toHaveBeenCalled()
+      expect(second).not.toHaveBeenCalled()
+      expect(complete).toHaveBeenCalledOnce()
+
+      store = new SqliteRunStore(path)
+      runtime = new MonitoringRuntime({ name: 'fake', complete })
+      runtime.registerAgent('agent', agent)
+      server = createMonitoringServer(runtime, { store })
+      base = await start()
+      expect((await fetch(`${base}/api/approvals/${approvalId}/approve`, { method: 'POST' })).status).toBe(409)
+      expect(store.getApprovalRequest(approvalId)?.status).toBe('pending')
+      expect(first).not.toHaveBeenCalled()
+      expect(second).not.toHaveBeenCalled()
+    } finally {
+      if (server.listening) await close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('reprend après redémarrage une approbation persistée sans rejouer l’outil avant décision', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'agent-ia-approval-restart-'))
     const path = join(dir, 'runs.db')

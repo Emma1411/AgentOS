@@ -94,6 +94,33 @@ describe('AgentRuntime', () => {
       .toEqual({ from: 'Coordinator', to: 'Specialist' })
   })
 
+  it('does not grant an extra model turn when resuming an approved tool', async () => {
+    const tool = vi.fn(() => 'done')
+    const provider = providerWith({ message: { role: 'assistant', content: 'unexpected' } })
+    const handle = new AgentRuntime(provider).start({
+      agent: new Agent({ functions: [{ name: 'work', func: tool, descriptor: { name: 'work', description: 'work', parameters: {} } }] }),
+      messages: [], maxTurns: 1,
+      resumeApprovedTool: { id: 'tool-1', function: { name: 'work', arguments: '{}' } },
+    })
+    await expect(handle.promise).rejects.toMatchObject({ limit: 'turns' })
+    expect(tool).toHaveBeenCalledOnce()
+    expect(provider.complete).not.toHaveBeenCalled()
+  })
+
+  it('preserves a handoff returned by a resumed approved tool', async () => {
+    const specialist = new Agent({ name: 'Specialist' })
+    const provider = providerWith({ message: { role: 'assistant', content: 'done' } })
+    const events = new InMemoryEventStore()
+    const result = await new AgentRuntime(provider, events).start({
+      agent: new Agent({ name: 'Coordinator', functions: [{ name: 'transfer', func: () => specialist, descriptor: { name: 'transfer', description: 'transfer', parameters: {} } }] }),
+      messages: [], maxTurns: 2,
+      resumeApprovedTool: { id: 'tool-1', function: { name: 'transfer', arguments: '{}' } },
+    }).promise
+    expect(result.response.agent).toBe(specialist)
+    expect(provider.complete).toHaveBeenCalledOnce()
+    expect(events.list(result.runId).some((event) => event.type === 'agent.handoff')).toBe(true)
+  })
+
   it('awaits an asynchronous tool before the next model turn', async () => {
     let release!: (value: string) => void
     const tool = vi.fn(() => new Promise<string>((resolve) => { release = resolve }))

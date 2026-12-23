@@ -545,6 +545,10 @@ export function createMonitoringServer(
         sendJson(response, 409, { error: 'La permission a changé; cette demande ne peut plus être approuvée.' })
         return
       }
+      if (!approvalWaiters.has(approvalId) && !hasSinglePendingToolCall(approval)) {
+        sendJson(response, 409, { error: 'Cette continuation contient plusieurs appels d’outils ou est invalide; reprise automatique impossible.' })
+        return
+      }
       const decision = action === 'approve' ? 'approved' : 'rejected'
       if (!store.transitionApproval(approvalId, 'pending', decision)) {
         sendJson(response, 409, { error: 'Cette demande a déjà été traitée.' })
@@ -882,7 +886,11 @@ export function createMonitoringServer(
   server.once('close', () => {
     serverClosed = true
     unsubscribe()
-    for (const waiter of approvalWaiters.values()) waiter(false)
+    for (const [approvalId, waiter] of approvalWaiters) {
+      const approval = store.getApprovalRequest(approvalId)
+      waiter(false)
+      if (approval) runtime.stopRun(approval.runId)
+    }
     approvalWaiters.clear()
     if (!options.store) store.close()
   })
@@ -909,6 +917,25 @@ function publicApproval(approval: StoredApprovalRequest): Omit<StoredApprovalReq
     createdAt: approval.createdAt, expiresAt: approval.expiresAt,
     ...(approval.decidedAt ? { decidedAt: approval.decidedAt } : {}),
   }
+}
+
+function hasSinglePendingToolCall(approval: StoredApprovalRequest): boolean {
+  const messages = approval.continuation.messages
+  if (!Array.isArray(messages)) return false
+  let assistantIndex = messages.length - 1
+  while (assistantIndex >= 0) {
+    const message: unknown = messages[assistantIndex]
+    if (isRecord(message) && message.role === 'assistant' && Array.isArray(message.tool_calls)) break
+    assistantIndex -= 1
+  }
+  if (assistantIndex < 0) return false
+  const assistant = messages[assistantIndex]
+  if (!isRecord(assistant) || !Array.isArray(assistant.tool_calls)) return false
+  const calls = assistant.tool_calls
+  if (!calls.every((call: unknown) => isRecord(call) && typeof call.id === 'string')) return false
+  const completed = new Set(messages.slice(assistantIndex + 1).filter((message: unknown) => isRecord(message) && message.role === 'tool').map((message: { tool_call_id?: unknown }) => message.tool_call_id))
+  const pending = calls.filter((call: { id: string }) => !completed.has(call.id))
+  return pending.length === 1 && pending[0].id === approval.toolCallId
 }
 
 function maskSensitiveArguments(value: Record<string, unknown>): Record<string, unknown> {
