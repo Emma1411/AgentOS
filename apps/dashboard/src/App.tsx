@@ -5,6 +5,9 @@ const HISTORY_LIMIT = 300
 
 type Agent = { id: string; name: string; model: string }
 type RuntimeEvent = { id: string; runId: string; agentId: string; type: string; timestamp: string }
+type ProviderId = 'openai' | 'deepseek'
+type ProviderSettings = { configured: boolean; provider: ProviderId; model: string }
+type RunResult = { status: RunStatus; agentId?: string; output?: string; error?: string }
 type RunStatus = 'running' | 'paused' | 'completed' | 'failed' | 'stopped' | 'cancelled' | 'unknown'
 type Run = { id: string; agentId: string; status: RunStatus }
 type Connection = 'connecting' | 'connected' | 'disconnected'
@@ -80,6 +83,11 @@ export default function App() {
   const [creating, setCreating] = useState(false)
   const [launching, setLaunching] = useState(false)
   const [pendingRuns, setPendingRuns] = useState<Record<string, boolean>>({})
+  const [providerSettings, setProviderSettings] = useState<ProviderSettings>({ configured: false, provider: 'openai', model: 'gpt-4o' })
+  const [apiKey, setApiKey] = useState('')
+  const [savingProvider, setSavingProvider] = useState(false)
+  const [showProviderSetup, setShowProviderSetup] = useState(true)
+  const [runResults, setRunResults] = useState<Record<string, RunResult>>({})
 
   useEffect(() => {
     const controller = new AbortController()
@@ -96,6 +104,12 @@ export default function App() {
     }).catch((cause: unknown) => {
       if (!controller.signal.aborted) setError(`Chargement des agents impossible : ${errorMessage(cause)}.`)
     }).finally(() => { if (!controller.signal.aborted) setAgentsLoading(false) })
+    void request('/api/config/model-provider', { signal: controller.signal }).then((value) => {
+      if (!isRecord(value) || typeof value.configured !== 'boolean' || (value.provider !== 'openai' && value.provider !== 'deepseek') || typeof value.model !== 'string') return
+      setProviderSettings({ configured: value.configured, provider: value.provider, model: value.model })
+      setModel(value.model)
+      if (value.configured) setShowProviderSetup(false)
+    }).catch(() => { /* Keep local defaults and let the user configure later. */ })
 
     let source: EventSource | undefined
     try {
@@ -113,6 +127,44 @@ export default function App() {
     return () => { controller.abort(); source?.close() }
   }, [])
 
+  async function saveProvider(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if ((!apiKey.trim() && !providerSettings.configured) || savingProvider) return
+    setSavingProvider(true); setError(''); setNotice('')
+    try {
+      const value = await request('/api/config/model-provider', post({ ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), provider: providerSettings.provider, model: providerSettings.model.trim() }))
+      if (!isRecord(value) || value.configured !== true) throw new Error('Invalid provider configuration')
+      setProviderSettings((current) => ({ ...current, configured: true }))
+      setApiKey('')
+      setModel(providerSettings.model)
+      const refreshedAgents = await request('/api/agents')
+      if (Array.isArray(refreshedAgents)) setAgents(refreshedAgents.map(parseAgent))
+      setShowProviderSetup(false)
+      setNotice('Fournisseur configuré en mémoire pour cette session.')
+    } catch (cause) { setError(`Configuration du fournisseur impossible : ${errorMessage(cause)}.`) }
+    finally { setSavingProvider(false) }
+  }
+
+  async function pollRun(runId: string, runAgentId: string) {
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      try {
+        const value = await request(`/api/runs/${encodeURIComponent(runId)}`)
+        if (isRecord(value) && typeof value.status === 'string') {
+          if (['completed', 'failed', 'stopped'].includes(value.status)) {
+            setRunResults((current) => ({ ...current, [runId]: {
+              status: value.status as RunStatus,
+              agentId: runAgentId,
+              ...(typeof value.output === 'string' ? { output: value.output } : {}),
+              ...(typeof value.error === 'string' ? { error: value.error } : {}),
+            } }))
+            return
+          }
+        }
+      } catch { return }
+      await new Promise((resolve) => setTimeout(resolve, 750))
+    }
+  }
+
   const runs = useMemo(() => {
     const found = new Map<string, Run>()
     for (const event of events) {
@@ -120,8 +172,18 @@ export default function App() {
       const observedStatus = Object.hasOwn(statusByEvent, event.type) ? statusByEvent[event.type] : undefined
       found.set(event.runId, { id: event.runId, agentId: event.agentId, status: observedStatus ?? previous?.status ?? 'unknown' })
     }
+    for (const [runId, result] of Object.entries(runResults)) {
+      const previous = found.get(runId)
+      found.set(runId, {
+        id: runId,
+        agentId: result.agentId ?? previous?.agentId ?? '',
+        status: ['completed', 'failed', 'stopped', 'cancelled'].includes(result.status)
+          ? result.status
+          : previous?.status ?? result.status,
+      })
+    }
     return [...found.values()].reverse()
-  }, [events])
+  }, [events, runResults])
 
   async function createAgent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -145,6 +207,8 @@ export default function App() {
       if (!isRecord(value) || typeof value.runId !== 'string') throw new Error('Invalid run')
       setPrompt('')
       setNotice('Exécution demandée. Son état est déduit des événements reçus.')
+      setRunResults((current) => ({ ...current, [value.runId as string]: { status: 'running', agentId } }))
+      void pollRun(value.runId, agentId)
     } catch (cause) { setError(`Lancement impossible : ${errorMessage(cause)}.`) }
     finally { setLaunching(false) }
   }
@@ -176,6 +240,22 @@ export default function App() {
       {error && <p className="alert error" role="alert">{error}</p>}
       {notice && <p className="alert success" role="status">{notice}</p>}
       {streamWarning && <p className="alert error" role="alert">Un événement invalide du flux a été ignoré.</p>}
+      {showProviderSetup && <section className="activity-card provider-setup" aria-labelledby="provider-title">
+        <div className="activity-heading"><div><p className="eyebrow">FOURNISSEUR IA</p><h2 id="provider-title">Configuration de la clé et du modèle</h2></div><button type="button" className="secondary" onClick={() => setShowProviderSetup(false)}>Ignorer pour l’instant</button></div>
+        <p className="muted">La clé est envoyée uniquement au serveur local, gardée en mémoire et oubliée au redémarrage. Ne la partagez pas et n’exposez pas ce serveur sur Internet.</p>
+        <form onSubmit={saveProvider} className="form-stack">
+          <label>Fournisseur<select aria-label="Fournisseur IA" value={providerSettings.provider} onChange={(event) => {
+            const provider = event.target.value as ProviderId
+            const model = provider === 'deepseek' ? 'deepseek-chat' : 'gpt-4o'
+            setProviderSettings((current) => ({ ...current, provider, model }))
+            setModel(model)
+          }}><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option></select></label>
+          <label>Modèle<input aria-label="Modèle du fournisseur" value={providerSettings.model} onChange={(event) => setProviderSettings((current) => ({ ...current, model: event.target.value }))} maxLength={120} required /></label>
+          <label>Clé API {providerSettings.configured && <span className="optional">(laisser vide pour garder la clé en mémoire)</span>}<input aria-label="Clé API" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} maxLength={4096} required={!providerSettings.configured} /></label>
+          <div className="provider-actions"><button type="submit" disabled={savingProvider}>{savingProvider ? 'Configuration…' : providerSettings.configured ? 'Enregistrer le fournisseur et le modèle' : 'Enregistrer la clé pour cette session'}</button>{providerSettings.configured && <button type="button" className="secondary" onClick={() => setShowProviderSetup(false)}>Garder la configuration actuelle</button>}</div>
+        </form>
+      </section>}
+      {!showProviderSetup && <p className="provider-status" role="status">{providerSettings.configured ? `Fournisseur : ${providerSettings.provider} · modèle : ${providerSettings.model} · clé en mémoire` : 'Fournisseur non configuré. Vous pouvez créer un agent, mais les exécutions nécessitent une clé.'} <button type="button" className="text-button" onClick={() => setShowProviderSetup(true)}>Configurer</button></p>}
       <section className="metrics" aria-label="Indicateurs clés">
         <article className="metric-card"><p className="metric-label">Agents connus</p><p className="metric-value">{agentsLoading ? '…' : agentsAvailable ? agents.length : '—'}</p><p className="metric-note">Liste chargée depuis l’API</p></article>
         <article className="metric-card"><p className="metric-label">Exécutions observées</p><p className="metric-value">{runs.length}</p><p className="metric-note">Dans l’historique conservé</p></article>
@@ -200,14 +280,14 @@ export default function App() {
             <label>Prompt<textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={8000} required rows={5} /></label>
             <button type="submit" disabled={launching || !agents.length}>Lancer</button>
           </form>
-          <p className="muted">Les prompts et résultats des exécutions ne sont pas fournis par cette API et ne sont pas affichés dans l’historique.</p>
+          <p className="muted">Les prompts ne sont pas conservés. Le résultat final est affiché localement pour cette session.</p>
         </section>
       </div>
       <section className="activity-card" aria-labelledby="runs-title">
         <div className="activity-heading"><div><p className="eyebrow">SUIVI</p><h2 id="runs-title">Exécutions observées</h2></div><span className="soon-badge">Depuis le flux</span></div>
         <p className="muted">États déduits des événements conservés, éventuellement incomplets ou périmés en cas de déconnexion. Les actions peuvent être refusées si l’état a changé.</p>
         {runs.length === 0 ? <p className="empty-state">Aucune exécution dans l’historique reçu.</p> : <ul className="run-list">{runs.map((run) => <li key={run.id} className="run-row">
-          <div><strong>Exécution {run.id}</strong><p className="muted">Agent observé : {agents.find((agent) => agent.id === run.agentId)?.name ?? run.agentId} · <span className="run-status">{statusLabels[run.status]}</span></p></div>
+          <div><strong>Exécution {run.id}</strong><p className="muted">Agent observé : {agents.find((agent) => agent.id === run.agentId)?.name ?? run.agentId} · <span className="run-status">{statusLabels[run.status]}</span></p>{runResults[run.id]?.output && <pre className="run-output" aria-label={`Résultat de ${run.id}`}>{runResults[run.id].output}</pre>}{runResults[run.id]?.error && <p className="run-error" role="status">{runResults[run.id].error}</p>}</div>
           <div className="actions">{run.status === 'running' && <button className="secondary" disabled={pendingRuns[run.id]} onClick={() => void control(run.id, 'pause')}>Pause</button>}{run.status === 'paused' && <button className="secondary" disabled={pendingRuns[run.id]} onClick={() => void control(run.id, 'resume')}>Reprendre</button>}{(run.status === 'running' || run.status === 'paused') && <button className="secondary danger" disabled={pendingRuns[run.id]} onClick={() => void control(run.id, 'stop')}>Arrêter</button>}</div>
         </li>)}</ul>}
       </section>

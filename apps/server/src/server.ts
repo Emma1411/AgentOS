@@ -1,16 +1,101 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { Agent, MonitoringRuntime, createOpenAIClient, OpenAIModelProvider, type InMemoryRuntimeEventStore } from '@agent-ia/agents'
+import { Agent, MonitoringRuntime, createOpenAIClient, OpenAIModelProvider, type AgentModelProvider, type InMemoryRuntimeEventStore, type MonitoringRuntimeEvent } from '@agent-ia/agents'
 import type { AddressInfo } from 'node:net'
 import { pathToFileURL } from 'node:url'
 
 const MAX_BODY_BYTES = 16_384
+const MAX_KEY_BYTES = 4_096
+const MAX_FINISHED_RUNS = 100
+export type ModelProviderId = 'openai' | 'deepseek'
+const DEFAULT_MODELS: Record<ModelProviderId, string> = { openai: 'gpt-4o', deepseek: 'deepseek-chat' }
+export interface ModelProviderConfiguration {
+  apiKey: string
+  provider: ModelProviderId
+  model: string
+}
 
-export function createMonitoringServer(runtime: MonitoringRuntime) {
+type RunResult = { runId: string; status: 'running' | 'paused' | 'completed' | 'failed' | 'stopped'; output?: string; error?: string }
+
+/** Credentials stay in process memory; validity is checked by the selected provider on use. */
+export class ConfigurableOpenAIProvider implements AgentModelProvider {
+  private provider?: AgentModelProvider
+  private apiKey?: string
+  private selectedProvider: ModelProviderId = 'openai'
+  private selectedModel = DEFAULT_MODELS.openai
+  private activeRuns = 0
+
+  constructor(
+    initialKey?: string,
+    private readonly createProvider: (key: string, provider: ModelProviderId) => AgentModelProvider = (key, provider) =>
+      new OpenAIModelProvider(createOpenAIClient(key, provider === 'deepseek' ? 'https://api.deepseek.com' : undefined)),
+    initialSettings?: { provider?: ModelProviderId; model?: string },
+  ) {
+    if (initialSettings?.provider === 'deepseek') this.selectedProvider = 'deepseek'
+    this.selectedModel = initialSettings?.model?.trim() || DEFAULT_MODELS[this.selectedProvider]
+    if (validKey(initialKey)) this.provider = this.createProvider(initialKey, this.selectedProvider)
+    if (validKey(initialKey)) this.apiKey = initialKey
+  }
+
+  get name(): string { return this.selectedProvider }
+  get configured(): boolean { return this.provider !== undefined }
+  get model(): string { return this.selectedModel }
+
+  publicConfiguration(): { configured: boolean; provider: ModelProviderId; model: string } {
+    return { configured: this.configured, provider: this.selectedProvider, model: this.selectedModel }
+  }
+
+  configure(configuration: Omit<ModelProviderConfiguration, 'apiKey'> & { apiKey?: string }): boolean {
+    if (this.activeRuns > 0) return false
+    const apiKey = configuration.apiKey ?? this.apiKey
+    if (!validKey(apiKey)) throw new Error('API key is required')
+    const nextProvider = this.createProvider(apiKey, configuration.provider)
+    this.provider = nextProvider
+    this.apiKey = apiKey
+    this.selectedProvider = configuration.provider
+    this.selectedModel = configuration.model.trim()
+    return true
+  }
+
+  setKey(key: string): boolean {
+    return this.configure({ apiKey: key, provider: this.selectedProvider, model: this.selectedModel })
+  }
+
+  beginRun(): void { this.activeRuns += 1 }
+  endRun(): void { this.activeRuns -= 1 }
+
+  complete(options: Parameters<AgentModelProvider['complete']>[0]): ReturnType<AgentModelProvider['complete']> {
+    if (!this.provider) return Promise.reject(new Error('Provider not configured'))
+    return this.provider.complete(options)
+  }
+}
+
+export function createMonitoringServer(
+  runtime: MonitoringRuntime = createRuntime(),
+  options: { openAIConfig?: ConfigurableOpenAIProvider } = {},
+) {
+  const config = options.openAIConfig ?? (runtime.provider instanceof ConfigurableOpenAIProvider ? runtime.provider : undefined)
+  if (config && runtime.provider !== config) throw new Error('Le fournisseur configurable doit être celui du runtime.')
+  const results = new Map<string, RunResult>()
+  const finished = new Map<string, true>()
+
+  const finish = (result: RunResult): void => {
+    results.set(result.runId, result)
+    finished.set(result.runId, true)
+    if (finished.size > MAX_FINISHED_RUNS) {
+      const oldest = finished.keys().next().value
+      if (oldest !== undefined) {
+        finished.delete(oldest)
+        results.delete(oldest)
+      }
+    }
+    config?.endRun()
+  }
+
   return createServer(async (request, response) => {
     setCommonHeaders(response)
     const host = request.headers.host ?? ''
     const origin = request.headers.origin
-    if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host) || (origin && origin !== `http://${host}`)) {
+    if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host) || (origin && origin !== `http://${host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
       sendJson(response, 403, { error: 'Origine ou hôte interdit.' })
       return
     }
@@ -24,6 +109,42 @@ export function createMonitoringServer(runtime: MonitoringRuntime) {
     if (request.method === 'GET' && url.pathname === '/api/health') {
       sendJson(response, 200, { status: 'ok', provider: runtime.provider.name })
       return
+    }
+
+    if (config && (url.pathname === '/api/config/openai-key' || url.pathname === '/api/config/model-provider')) {
+      if (request.method === 'GET') {
+        sendJson(response, 200, config.publicConfiguration())
+        return
+      }
+      if (request.method === 'POST') {
+        if (!/^application\/json\s*(?:;|$)/i.test(request.headers['content-type'] ?? '')) {
+          sendJson(response, 415, { error: 'Le type de contenu doit être application/json.' })
+          return
+        }
+        const body = await readJson(request, response)
+        if (!body) return
+        const provider = body.provider ?? 'openai'
+        const model = body.model ?? DEFAULT_MODELS[provider as ModelProviderId]
+        if ((body.apiKey !== undefined && !validKey(body.apiKey)) || (provider !== 'openai' && provider !== 'deepseek') || typeof model !== 'string' || !model.trim() || model.trim().length > 120 || /[\r\n]/.test(model)) {
+          sendJson(response, 400, { error: 'Le fournisseur, la clé ou le modèle est invalide.' })
+          return
+        }
+        try {
+          const previous = config.publicConfiguration()
+          if (!config.configure({ ...(body.apiKey === undefined ? {} : { apiKey: body.apiKey as string }), provider, model: model.trim() })) {
+            sendJson(response, 409, { error: 'La clé ne peut pas être modifiée pendant une exécution.' })
+            return
+          }
+          for (const entry of runtime.listAgents()) {
+            if (entry.agent.model === previous.model) entry.agent.model = model.trim()
+          }
+        } catch {
+          sendJson(response, 400, { error: 'Impossible de configurer le fournisseur.' })
+          return
+        }
+        sendJson(response, 200, { configured: true })
+        return
+      }
     }
 
     if (request.method === 'GET' && url.pathname === '/api/agents') {
@@ -54,7 +175,7 @@ export function createMonitoringServer(runtime: MonitoringRuntime) {
         return
       }
       const id = crypto.randomUUID()
-      const entry = runtime.registerAgent(id, new Agent({ name: name.trim(), instructions: instructions.trim(), model }))
+      const entry = runtime.registerAgent(id, new Agent({ name: name.trim(), instructions: instructions.trim(), model: model ?? config?.model }))
       sendJson(response, 201, { id: entry.id, name: entry.agent.name, model: entry.agent.model, status: entry.status })
       return
     }
@@ -62,7 +183,7 @@ export function createMonitoringServer(runtime: MonitoringRuntime) {
     if (request.method === 'GET' && url.pathname === '/api/events') {
       const limitValue = Number(url.searchParams.get('limit') ?? 100)
       const limit = Number.isFinite(limitValue) ? Math.min(Math.max(1, Math.floor(limitValue)), 500) : 100
-      sendJson(response, 200, runtime.eventStore.list({ runId: url.searchParams.get('runId') ?? undefined, limit }))
+      sendJson(response, 200, runtime.eventStore.list({ runId: url.searchParams.get('runId') ?? undefined, limit }).map(safeEvent))
       return
     }
 
@@ -83,17 +204,44 @@ export function createMonitoringServer(runtime: MonitoringRuntime) {
         sendJson(response, 400, { error: 'Le message doit contenir entre 1 et 8 000 caractères.' })
         return
       }
+      if (config && !config.configured) {
+        sendJson(response, 503, { error: 'Configurez une clé OpenAI avant de lancer une exécution.' })
+        return
+      }
       const runId = crypto.randomUUID()
       const boundedMaxTurns = typeof maxTurns === 'number' && Number.isFinite(maxTurns)
         ? Math.min(Math.max(1, Math.floor(maxTurns)), 12)
         : 8
+      results.set(runId, { runId, status: 'running' })
+      config?.beginRun()
       void runtime.run({
         agentId,
         runId,
         messages: [{ role: 'user', content: prompt.trim() }],
         maxTurns: boundedMaxTurns,
-      }).catch(() => undefined)
+      }).then((result) => {
+        const last: unknown = result.messages.at(-1)
+        const output = result.status === 'completed' && isRecord(last) && last.role === 'assistant' && typeof last.content === 'string' && (!Array.isArray(last.tool_calls) || last.tool_calls.length === 0)
+          ? last.content : undefined
+        finish({ runId, status: result.status, ...(output === undefined ? {} : { output }) })
+      }, (error: unknown) => {
+        finish({ runId, status: 'failed', error: safeError(error) })
+      })
       sendJson(response, 202, { runId, status: 'running' })
+      return
+    }
+
+    const runLookup = url.pathname.match(/^\/api\/runs\/([a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})$/i)
+    if (request.method === 'GET' && runLookup) {
+      const result = results.get(runLookup[1])
+      if (!result) {
+        sendJson(response, 404, { error: 'Exécution introuvable.' })
+      } else if (result.status === 'running') {
+        // A terminal event may precede settlement of runtime.run().
+        sendJson(response, 200, { runId: result.runId, status: runtime.getRunStatus(result.runId) === 'paused' ? 'paused' : 'running' })
+      } else {
+        sendJson(response, 200, result)
+      }
       return
     }
 
@@ -126,6 +274,32 @@ function sendJson(response: ServerResponse, statusCode: number, body: unknown): 
   response.writeHead(statusCode).end(JSON.stringify(body))
 }
 
+function validKey(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && !/[\r\n]/.test(value) && Buffer.byteLength(value, 'utf8') <= MAX_KEY_BYTES
+}
+
+function safeError(error: unknown): string {
+  if (isRecord(error)) {
+    const status = error.status
+    if (status === 401) return 'Le fournisseur a refusé l’authentification (401). Vérifiez la configuration.'
+    if (status === 403) return 'Le fournisseur a refusé l’accès (403). Vérifiez les autorisations.'
+    if (status === 429) return 'Le fournisseur a limité la requête (429). Réessayez plus tard.'
+    if (typeof status === 'number' && status >= 500 && status <= 599) return 'Le service du fournisseur est indisponible. Réessayez plus tard.'
+    if (typeof error.code === 'string' && ['ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(error.code)) {
+      return 'La connexion au fournisseur a échoué. Vérifiez le réseau et réessayez.'
+    }
+    if (error.name === 'APIConnectionError' || error.name === 'APIConnectionTimeoutError') return 'La connexion au fournisseur a échoué. Vérifiez le réseau et réessayez.'
+  }
+  return 'L’exécution a échoué. Vérifiez la configuration et réessayez.'
+}
+
+function safeEvent(event: MonitoringRuntimeEvent): MonitoringRuntimeEvent {
+  if (event.type !== 'run.failed') return event
+  const safe = { ...event }
+  delete safe.metadata
+  return safe
+}
+
 async function readJson(request: IncomingMessage, response: ServerResponse): Promise<Record<string, unknown> | null> {
   const chunks: Buffer[] = []
   let size = 0
@@ -154,10 +328,10 @@ function openEventStream(response: ServerResponse, store: InMemoryRuntimeEventSt
   response.setHeader('x-accel-buffering', 'no')
   response.writeHead(200)
   for (const event of store.list({ limit: 100 }).reverse()) {
-    response.write(`id: ${event.id}\nevent: runtime\ndata: ${JSON.stringify(event)}\n\n`)
+    response.write(`id: ${event.id}\nevent: runtime\ndata: ${JSON.stringify(safeEvent(event))}\n\n`)
   }
   const unsubscribe = store.subscribe((event) => {
-    response.write(`id: ${event.id}\nevent: runtime\ndata: ${JSON.stringify(event)}\n\n`)
+    response.write(`id: ${event.id}\nevent: runtime\ndata: ${JSON.stringify(safeEvent(event))}\n\n`)
   })
   const heartbeat = setInterval(() => response.write(': keep-alive\n\n'), 20_000)
   response.on('close', () => {
@@ -170,7 +344,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-export async function listenOnLoopback(server = createMonitoringServer(createRuntime())): Promise<AddressInfo> {
+export async function listenOnLoopback(server = createMonitoringServer()): Promise<AddressInfo> {
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(Number(process.env.PORT ?? 8787), '127.0.0.1', resolve)
@@ -179,10 +353,11 @@ export async function listenOnLoopback(server = createMonitoringServer(createRun
 }
 
 function createRuntime(): MonitoringRuntime {
-  if (!process.env.OPENAI_API_KEY) {
-    throw new Error('OPENAI_API_KEY est nécessaire pour démarrer le serveur de supervision.')
-  }
-  return new MonitoringRuntime(new OpenAIModelProvider(createOpenAIClient()))
+  const provider = process.env.MODEL_PROVIDER === 'deepseek' ? 'deepseek' : 'openai'
+  return new MonitoringRuntime(new ConfigurableOpenAIProvider(process.env.OPENAI_API_KEY, undefined, {
+    provider,
+    model: process.env.MODEL_NAME || DEFAULT_MODELS[provider],
+  }))
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -23,7 +23,7 @@ Depuis la racine du dépôt, installer les dépendances :
 npm install
 ```
 
-Configurer la variable d’environnement `OPENAI_API_KEY` dans le terminal, puis démarrer le serveur :
+Le serveur peut démarrer sans clé. Démarrez-le, puis configurez OpenAI ou DeepSeek dans le panneau « Fournisseur IA » du dashboard ; la clé ne reste qu’en mémoire jusqu’au redémarrage. Pour la configurer au démarrage au lieu du dashboard, définissez `OPENAI_API_KEY` (OpenAI) ou `OPENAI_API_KEY` avec `MODEL_PROVIDER=deepseek` (DeepSeek) avant de lancer le serveur :
 
 ```bash
 npm run dev --workspace @agent-ia/server
@@ -35,7 +35,7 @@ Dans un second terminal, démarrer l’interface :
 npm run dev --workspace @agent-ia/dashboard
 ```
 
-Ouvrir l’adresse `http://127.0.0.1:5173` indiquée par Vite (le port peut changer s’il est occupé). L’interface crée des agents, lance et contrôle des exécutions, et affiche les événements reçus. Les prompts et les réponses ne sont pas affichés : cette API ne fournit pas les résultats des exécutions.
+Ouvrir l’adresse `http://127.0.0.1:5173` indiquée par Vite (le port peut changer s’il est occupé). L’interface crée des agents, lance et contrôle des exécutions, propose OpenAI et DeepSeek avec sélection du modèle, et affiche le résultat final ainsi que les événements. La clé n’est jamais enregistrée dans le stockage navigateur ; elle est transmise au serveur local et conservée en mémoire jusqu’à l’arrêt du serveur.
 
 Le serveur écoute uniquement sur `127.0.0.1:8787`. En développement, Vite transmet les requêtes `/api` à ce port via un proxy local ; conserver le port par défaut du serveur. Le build statique et `vite preview` ne fournissent pas ce proxy et nécessitent une configuration séparée. Le serveur ne fournit ni authentification ni persistance : ne pas l’exposer à un réseau ou à des utilisateurs non fiables. Les états affichés proviennent des événements reçus, et peuvent être incomplets ou périmés en cas de déconnexion ; le serveur ne rejoue que les 100 derniers événements lors d’une connexion au flux.
 

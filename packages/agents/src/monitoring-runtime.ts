@@ -461,9 +461,9 @@ export class AgentWorkflow {
   }
 }
 
-export function createOpenAIClient(apiKey?: string): OpenAI {
+export function createOpenAIClient(apiKey?: string, baseURL?: string): OpenAI {
   if (!apiKey && !process.env.OPENAI_API_KEY) {
     throw new Error('OpenAI API key not found. Set OPENAI_API_KEY or pass a key explicitly.')
   }
-  return new OpenAI({ apiKey: apiKey ?? process.env.OPENAI_API_KEY })
+  return new OpenAI({ apiKey: apiKey ?? process.env.OPENAI_API_KEY, ...(baseURL ? { baseURL } : {}) })
 }
