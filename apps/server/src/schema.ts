@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 
-const CURRENT_SCHEMA_VERSION = 2
+const CURRENT_SCHEMA_VERSION = 3
 
 // The first migration also adopts the unversioned schemas produced by earlier releases.
 const MIGRATIONS = [
@@ -20,6 +20,25 @@ const MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS events_run ON events (run_id);
   `,
   `CREATE TABLE run_transcripts (run_id TEXT PRIMARY KEY, data TEXT NOT NULL);`,
+  `
+    CREATE TABLE tool_policies (
+      agent_id TEXT NOT NULL, tool_name TEXT NOT NULL, decision TEXT NOT NULL,
+      updated_at TEXT NOT NULL, PRIMARY KEY (agent_id, tool_name)
+    );
+    CREATE TABLE approval_requests (
+      id TEXT PRIMARY KEY, run_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+      tool_call_id TEXT NOT NULL, tool_name TEXT NOT NULL, arguments TEXT NOT NULL,
+      continuation TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL, decided_at TEXT
+    );
+    CREATE INDEX approval_requests_status_expiry ON approval_requests (status, expires_at);
+    CREATE TABLE audit_entries (
+      id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
+      subject TEXT NOT NULL, outcome TEXT NOT NULL, created_at TEXT NOT NULL,
+      details TEXT NOT NULL
+    );
+    CREATE INDEX audit_entries_created_at ON audit_entries (created_at);
+  `,
 ]
 
 type Column = { name: string; type: string; notnull: number; pk: number }

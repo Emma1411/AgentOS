@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Agent, Response, type AgentFunction } from './types.js'
 import { executeToolCalls, type AgentToolCall } from './tool-executor.js'
 import { BudgetExceededError, BudgetTracker, type BudgetConsumption, type RunBudget } from './budget.js'
+import { validateFunctionArguments } from './util.js'
 
 export type RunStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled'
 
@@ -90,6 +91,21 @@ export interface RunOptions {
   signal?: AbortSignal
   onBeforeModelRequest?: () => void | Promise<void>
   onBeforeToolCall?: () => void | Promise<void>
+  authorizeToolCall?: (details: {
+    toolCall: AgentToolCall
+    agent: Agent
+    agentId?: string
+    arguments: Record<string, unknown>
+    messages: RuntimeMessage[]
+    contextVariables: Record<string, unknown>
+    remainingTurns: number
+    budget?: RunBudget
+    budgetConsumption: BudgetConsumption
+    signal: AbortSignal
+  }) => boolean | Promise<boolean>
+  onToolSettled?: (details: { toolCall: AgentToolCall; result: RuntimeMessage[] }) => void | Promise<void>
+  resumeApprovedTool?: AgentToolCall
+  resumeRejectedTool?: { toolCallId: string; toolName: string }
   onHistory?: (messages: RuntimeMessage[]) => void | Promise<void>
   onCheckpoint?: (checkpoint: RunCheckpoint) => void | Promise<void>
 }
@@ -244,6 +260,30 @@ export class AgentRuntime {
       this.publish(runId, 'run.started', activeAgent.name)
       this.publish(runId, 'agent.started', activeAgent.name)
 
+      if (options.resumeApprovedTool) {
+        const toolCall = options.resumeApprovedTool
+        const tool = activeAgent.functions.find((item: AgentFunction) => item.name === toolCall.function.name)
+        if (!tool) throw new Error('Approved tool is no longer registered')
+        tracker.assertCanContinue()
+        await options.onBeforeToolCall?.()
+        tracker.useToolCall()
+        this.publish(runId, 'tool.started', activeAgent.name, undefined, { toolName: tool.name })
+        const result = await this.awaitWithAbort(executeToolCalls([toolCall], [tool], contextVariables, options.debug), control.controller.signal)
+        history.push(...result.messages as RuntimeMessage[])
+        this.mergeContext(contextVariables, result.context_variables)
+        await options.onHistory?.(structuredClone(history))
+        await options.onToolSettled?.({ toolCall, result: structuredClone(result.messages as RuntimeMessage[]) })
+        this.publish(runId, result.messages[0]?.content?.startsWith('Error:') ? 'tool.failed' : 'tool.completed', activeAgent.name, undefined, { toolName: tool.name })
+      } else if (options.resumeRejectedTool) {
+        history.push({
+          role: 'tool',
+          tool_call_id: options.resumeRejectedTool.toolCallId,
+          tool_name: options.resumeRejectedTool.toolName,
+          content: 'Error: Tool call rejected or expired; the tool was not executed.',
+        })
+        await options.onHistory?.(structuredClone(history))
+      }
+
       for (let turn = 0; turn < maxTurns; turn += 1) {
         await this.waitUntilRunning(control)
         this.throwIfAborted(control.controller.signal)
@@ -275,18 +315,53 @@ export class AgentRuntime {
           await this.waitUntilRunning(control)
           this.throwIfAborted(control.controller.signal)
           tracker.assertCanContinue()
+          const toolName = toolCall.function.name
+          const tool = turnAgent.functions.find((item: AgentFunction) => item.name === toolName)
+          let authorizationArguments: Record<string, unknown> | undefined
+          if (tool && options.authorizeToolCall) {
+            try {
+              const parsed: unknown = JSON.parse(toolCall.function.arguments)
+              const input = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+                ? { ...(parsed as Record<string, unknown>) }
+                : parsed
+              if (input !== null && typeof input === 'object' && !Array.isArray(input) && Object.hasOwn(tool.descriptor.parameters, 'context_variables')) {
+                (input as Record<string, unknown>).context_variables = contextVariables
+              }
+              authorizationArguments = validateFunctionArguments(input, tool.descriptor)
+            } catch {
+              // Let the executor report malformed arguments without granting access to a tool.
+            }
+          }
+          const allowed = !options.authorizeToolCall || !tool || !authorizationArguments ? !options.authorizeToolCall : await options.authorizeToolCall({
+            toolCall,
+            agent: turnAgent,
+            remainingTurns: maxTurns - turn,
+            budget: options.budget,
+            budgetConsumption: tracker.snapshot(),
+            signal: control.controller.signal,
+            arguments: authorizationArguments,
+            messages: structuredClone(history),
+            contextVariables: structuredClone(contextVariables),
+          })
+          if (!allowed) {
+            history.push({ role: 'tool', tool_call_id: toolCall.id, tool_name: toolName, content: 'Error: Tool call denied by policy or approval.' })
+            await options.onHistory?.(structuredClone(history))
+            this.publish(runId, 'tool.failed', turnAgent.name, undefined, { toolName })
+            continue
+          }
+
+          tracker.assertCanContinue()
           await options.onBeforeToolCall?.()
           tracker.useToolCall()
-          const toolName = toolCall.function.name
           this.publish(runId, 'tool.started', turnAgent.name, undefined, { toolName })
           const toolStartedAt = Date.now()
-          const tool = turnAgent.functions.find((item: AgentFunction) => item.name === toolName)
           const result = await this.awaitWithAbort(executeToolCalls([toolCall], tool ? [tool] : [], contextVariables, options.debug), control.controller.signal)
           await this.waitUntilRunning(control)
           this.throwIfAborted(control.controller.signal)
           history.push(...result.messages as RuntimeMessage[])
           await options.onHistory?.(structuredClone(history))
           this.mergeContext(contextVariables, result.context_variables)
+          await options.onToolSettled?.({ toolCall, result: structuredClone(result.messages as RuntimeMessage[]) })
           this.publish(runId, result.messages[0]?.content?.startsWith('Error:') ? 'tool.failed' : 'tool.completed', turnAgent.name, Date.now() - toolStartedAt, { toolName })
           if (result.agent && result.agent !== activeAgent) {
             tracker.useHandoff()

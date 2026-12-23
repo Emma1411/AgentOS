@@ -9,6 +9,7 @@ import type { ChatCompletion, ChatCompletionMessageParam } from 'openai/resource
 import { Agent, Response } from './types.js'
 import type { BudgetConsumption, RunBudget } from './budget.js'
 import { requestCompletion } from './openai-adapter.js'
+import type { AgentToolCall } from './tool-executor.js'
 import {
   AgentRuntime,
   type ModelProvider,
@@ -138,6 +139,21 @@ export interface AgentRunOptions {
   signal?: AbortSignal
   onBeforeModelRequest?: () => void | Promise<void>
   onBeforeToolCall?: () => void | Promise<void>
+  authorizeToolCall?: (details: {
+    toolCall: AgentToolCall
+    agent: Agent
+    agentId?: string
+    arguments: Record<string, unknown>
+    messages: RuntimeMessage[]
+    contextVariables: Record<string, unknown>
+    remainingTurns: number
+    budget?: RunBudget
+    budgetConsumption: BudgetConsumption
+    signal: AbortSignal
+  }) => boolean | Promise<boolean>
+  onToolSettled?: (details: { toolCall: AgentToolCall; result: RuntimeMessage[] }) => void | Promise<void>
+  resumeApprovedTool?: AgentToolCall
+  resumeRejectedTool?: { toolCallId: string; toolName: string }
   onHistory?: (messages: RuntimeMessage[]) => void | Promise<void>
   onCheckpoint?: (checkpoint: AgentRunCheckpoint) => void | Promise<void>
 }
@@ -329,6 +345,13 @@ export class MonitoringRuntime {
         signal: options.signal,
         onBeforeModelRequest: options.onBeforeModelRequest,
         onBeforeToolCall: options.onBeforeToolCall,
+        authorizeToolCall: options.authorizeToolCall && ((details) => options.authorizeToolCall!({
+          ...details,
+          agentId: control.agentIds.get(details.agent),
+        })),
+        onToolSettled: options.onToolSettled,
+        resumeApprovedTool: options.resumeApprovedTool,
+        resumeRejectedTool: options.resumeRejectedTool,
         onHistory: options.onHistory,
         onCheckpoint: options.onCheckpoint && ((checkpoint) => {
           this.setActiveAgent(control, checkpoint.agent)
