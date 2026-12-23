@@ -16,11 +16,14 @@ jobs:
   quality:
     name: Qualité, tests et dépendances
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ['22.13.0', '22']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm run lint

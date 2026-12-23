@@ -1,20 +1,21 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { Agent, BudgetExceededError, MonitoringRuntime, createOpenAIClient, OpenAIModelProvider, type AgentModelProvider, type BudgetLimit, type InMemoryRuntimeEventStore, type MonitoringRuntimeEvent, type RunBudget } from '@agent-ia/agents'
+import { Agent, BudgetExceededError, MonitoringRuntime, createOpenAIClient, OpenAIModelProvider, type AgentModelProvider, type InMemoryRuntimeEventStore, type MonitoringRuntimeEvent, type RunBudget } from '@agent-ia/agents'
 import type { AddressInfo } from 'node:net'
 import { pathToFileURL } from 'node:url'
+import { SqliteRunStore, type StoredRun } from './run-store.js'
 
 const MAX_BODY_BYTES = 16_384
 const MAX_KEY_BYTES = 4_096
 const MAX_FINISHED_RUNS = 100
 export type ModelProviderId = 'openai' | 'deepseek'
-const DEFAULT_MODELS: Record<ModelProviderId, string> = { openai: 'gpt-4o', deepseek: 'deepseek-chat' }
+const DEFAULT_MODELS: Record<ModelProviderId, string> = { openai: 'gpt-4o', deepseek: 'deepseek-flash' }
 export interface ModelProviderConfiguration {
   apiKey: string
   provider: ModelProviderId
   model: string
 }
 
-type RunResult = { runId: string; status: 'running' | 'paused' | 'completed' | 'failed' | 'stopped'; output?: string; error?: string; limit?: BudgetLimit }
+type RunResult = StoredRun
 
 /** Credentials stay in process memory; validity is checked by the selected provider on use. */
 export class ConfigurableOpenAIProvider implements AgentModelProvider {
@@ -71,12 +72,18 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
 
 export function createMonitoringServer(
   runtime: MonitoringRuntime = createRuntime(),
-  options: { openAIConfig?: ConfigurableOpenAIProvider } = {},
+  options: { openAIConfig?: ConfigurableOpenAIProvider; store?: SqliteRunStore } = {},
 ) {
   const config = options.openAIConfig ?? (runtime.provider instanceof ConfigurableOpenAIProvider ? runtime.provider : undefined)
   if (config && runtime.provider !== config) throw new Error('Le fournisseur configurable doit être celui du runtime.')
   const results = new Map<string, RunResult>()
   const finished = new Map<string, true>()
+  const store = options.store ?? new SqliteRunStore()
+  let serverClosed = false
+  store.markInterrupted()
+  const unsubscribe = runtime.eventStore.subscribe((event) => {
+    try { store.appendEvent(safeEvent(event)) } catch { console.error('Événement non enregistré.') }
+  })
 
   const finish = (result: RunResult): void => {
     results.set(result.runId, result)
@@ -89,9 +96,12 @@ export function createMonitoringServer(
       }
     }
     config?.endRun()
+    if (!serverClosed) {
+      try { store.saveRun(result) } catch { console.error('Exécution non enregistrée.') }
+    }
   }
 
-  return createServer(async (request, response) => {
+  const server = createServer(async (request, response) => {
     setCommonHeaders(response)
     const host = request.headers.host ?? ''
     const origin = request.headers.origin
@@ -183,7 +193,11 @@ export function createMonitoringServer(
     if (request.method === 'GET' && url.pathname === '/api/events') {
       const limitValue = Number(url.searchParams.get('limit') ?? 100)
       const limit = Number.isFinite(limitValue) ? Math.min(Math.max(1, Math.floor(limitValue)), 500) : 100
-      sendJson(response, 200, runtime.eventStore.list({ runId: url.searchParams.get('runId') ?? undefined, limit }).map(safeEvent))
+      try {
+        sendJson(response, 200, store.listEvents(url.searchParams.get('runId') ?? undefined, limit))
+      } catch {
+        sendJson(response, 503, { error: 'Historique des événements indisponible.' })
+      }
       return
     }
 
@@ -217,6 +231,12 @@ export function createMonitoringServer(
       const boundedMaxTurns = typeof maxTurns === 'number' && Number.isFinite(maxTurns)
         ? Math.min(Math.max(1, Math.floor(maxTurns)), 12)
         : 8
+      try {
+        store.saveRun({ runId, status: 'running' })
+      } catch {
+        sendJson(response, 503, { error: 'Enregistrement de l’exécution impossible.' })
+        return
+      }
       results.set(runId, { runId, status: 'running' })
       config?.beginRun()
       void runtime.run({
@@ -244,7 +264,13 @@ export function createMonitoringServer(
 
     const runLookup = url.pathname.match(/^\/api\/runs\/([a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})$/i)
     if (request.method === 'GET' && runLookup) {
-      const result = results.get(runLookup[1])
+      let result: RunResult | undefined
+      try {
+        result = results.get(runLookup[1]) ?? store.getRun(runLookup[1])
+      } catch {
+        sendJson(response, 503, { error: 'Historique des exécutions indisponible.' })
+        return
+      }
       if (!result) {
         sendJson(response, 404, { error: 'Exécution introuvable.' })
       } else if (result.status === 'running') {
@@ -273,6 +299,12 @@ export function createMonitoringServer(
 
     sendJson(response, 404, { error: 'Route introuvable.' })
   })
+  server.once('close', () => {
+    serverClosed = true
+    unsubscribe()
+    if (!options.store) store.close()
+  })
+  return server
 }
 
 function setCommonHeaders(response: ServerResponse): void {
@@ -392,7 +424,10 @@ function createRuntime(): MonitoringRuntime {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  void listenOnLoopback().then((address) => {
+  const store = new SqliteRunStore(process.env.DB_PATH ?? 'agent-ia.db')
+  const server = createMonitoringServer(createRuntime(), { store })
+  server.once('close', () => store.close())
+  void listenOnLoopback(server).then((address) => {
     console.info(`Agent IA Monitor disponible sur http://127.0.0.1:${address.port}`)
   }).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : 'Impossible de démarrer le serveur.')

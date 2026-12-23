@@ -94,6 +94,38 @@ describe('AgentRuntime', () => {
       .toEqual({ from: 'Coordinator', to: 'Specialist' })
   })
 
+  it('awaits an asynchronous tool before the next model turn', async () => {
+    let release!: (value: string) => void
+    const tool = vi.fn(() => new Promise<string>((resolve) => { release = resolve }))
+    const provider = providerWith(
+      { message: { role: 'assistant', tool_calls: [{ id: 'tool-1', function: { name: 'async-tool', arguments: '{}' } }] } },
+      { message: { role: 'assistant', content: 'done' } },
+    )
+    const handle = new AgentRuntime(provider).start({
+      agent: new Agent({ functions: [{ name: 'async-tool', func: tool, descriptor: { name: 'async-tool', description: 'async', parameters: {} } }] }),
+      messages: [],
+    })
+    await vi.waitFor(() => expect(tool).toHaveBeenCalledOnce())
+    expect(provider.complete).toHaveBeenCalledTimes(1)
+    release('resolved result')
+    const result = await handle.promise
+    expect(result.response.messages).toContainEqual(expect.objectContaining({ role: 'tool', content: 'resolved result' }))
+    expect(provider.complete).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancels a run waiting for an asynchronous tool without waiting for the tool', async () => {
+    const tool = vi.fn(() => new Promise<string>(() => {}))
+    const provider = providerWith({ message: { role: 'assistant', tool_calls: [{ id: 'tool-1', function: { name: 'slow', arguments: '{}' } }] } })
+    const handle = new AgentRuntime(provider).start({
+      agent: new Agent({ functions: [{ name: 'slow', func: tool, descriptor: { name: 'slow', description: 'slow', parameters: {} } }] }),
+      messages: [],
+    })
+    await vi.waitFor(() => expect(tool).toHaveBeenCalledOnce())
+    handle.cancel('stop while waiting')
+    await expect(handle.promise).rejects.toThrow('stop while waiting')
+    expect(handle.status).toBe('cancelled')
+  })
+
   it('enforces a finite turn limit', async () => {
     const provider = providerWith(
       { message: { role: 'assistant', content: 'first' } },

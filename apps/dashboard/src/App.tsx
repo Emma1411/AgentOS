@@ -250,7 +250,7 @@ export default function App() {
         <p className="intro-copy">Suivez vos agents et les événements reçus pendant cette session.</p>
         <p className="api-health">{health}</p>
       </section>
-      <aside className="safety-note">Agents et états sont en mémoire et disparaissent au redémarrage du serveur. Serveur local sans authentification : ne pas exposer et ne pas utiliser en production.</aside>
+      <aside className="safety-note">Les agents disparaissent au redémarrage ; les exécutions et événements sont enregistrés en clair localement. Serveur local sans authentification : ne pas exposer et ne pas utiliser en production.</aside>
       {error && <p className="alert error" role="alert">{error}</p>}
       {notice && <p className="alert success" role="status">{notice}</p>}
       {streamWarning && <p className="alert error" role="alert">Un événement invalide du flux a été ignoré.</p>}
@@ -260,7 +260,7 @@ export default function App() {
         <form onSubmit={saveProvider} className="form-stack">
           <label>Fournisseur<select aria-label="Fournisseur IA" value={providerSettings.provider} onChange={(event) => {
             const provider = event.target.value as ProviderId
-            const model = provider === 'deepseek' ? 'deepseek-chat' : 'gpt-4o'
+            const model = provider === 'deepseek' ? 'deepseek-flash' : 'gpt-4o'
             setProviderSettings((current) => ({ ...current, provider, model }))
             setModel(model)
           }}><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option></select></label>

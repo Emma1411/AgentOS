@@ -14,7 +14,7 @@ Le serveur utilise la même boucle de runtime que le paquet d’agents, au trave
 
 ## Prérequis et démarrage
 
-- Node.js 22.12 ou supérieur
+- Node.js 22.13 ou supérieur (`node:sqlite` est encore expérimental sur certaines versions de Node.js)
 - npm fourni avec Node.js
 
 Depuis la racine du dépôt, installer les dépendances :
@@ -35,9 +35,13 @@ Dans un second terminal, démarrer l’interface :
 npm run dev --workspace @agent-ia/dashboard
 ```
 
-Ouvrir l’adresse `http://127.0.0.1:5173` indiquée par Vite (le port peut changer s’il est occupé). L’interface crée des agents, lance et contrôle des exécutions, propose OpenAI et DeepSeek avec sélection du modèle, et affiche le résultat final ainsi que les événements. La clé n’est jamais enregistrée dans le stockage navigateur ; elle est transmise au serveur local et conservée en mémoire jusqu’à l’arrêt du serveur.
+Ouvrir l’adresse `http://127.0.0.1:5173` indiquée par Vite (le port peut changer s’il est occupé). L’interface crée des agents, lance et contrôle des exécutions, propose OpenAI et DeepSeek avec sélection du modèle, et affiche le résultat final ainsi que les événements. La clé n’est jamais enregistrée dans le stockage navigateur ni dans SQLite ; elle est transmise au serveur local et conservée en mémoire jusqu’à l’arrêt du serveur.
 
-Le serveur écoute uniquement sur `127.0.0.1:8787`. En développement, Vite transmet les requêtes `/api` à ce port via un proxy local ; conserver le port par défaut du serveur. Le build statique et `vite preview` ne fournissent pas ce proxy et nécessitent une configuration séparée. Le serveur ne fournit ni authentification ni persistance : ne pas l’exposer à un réseau ou à des utilisateurs non fiables. Les états affichés proviennent des événements reçus, et peuvent être incomplets ou périmés en cas de déconnexion ; le serveur ne rejoue que les 100 derniers événements lors d’une connexion au flux.
+Le serveur écoute uniquement sur `127.0.0.1:8787`. En développement, Vite transmet les requêtes `/api` à ce port via un proxy local ; conserver le port par défaut du serveur. Le build statique et `vite preview` ne fournissent pas ce proxy et nécessitent une configuration séparée. Le serveur ne fournit aucune authentification : ne pas l’exposer à un réseau ou à des utilisateurs non fiables.
+
+Les exécutions et leurs événements sont conservés dans le fichier SQLite `agent-ia.db` du répertoire de lancement ; `DB_PATH` permet de choisir un autre chemin. **Les résultats et les événements sont enregistrés en clair** : protégez et sauvegardez ce fichier en conséquence. Seul un serveur à la fois doit utiliser la base. Les agents et la configuration du fournisseur restent en mémoire et disparaissent au redémarrage. Les exécutions actives au redémarrage sont marquées échouées, sans reprise automatique. L’API permet de retrouver une exécution par son identifiant et de consulter les événements historiques ; le dashboard ne recharge pas encore les anciens runs et le flux SSE ne rejoue que les 100 derniers événements conservés en mémoire pendant la session courante.
+
+Si l’enregistrement initial d’une exécution échoue, son lancement est refusé. Une erreur d’écriture ultérieure d’un résultat ou d’un événement est signalée dans les logs du serveur ; la persistance de cette donnée n’est alors pas garantie.
 
 Les contrôles locaux sont `npm run lint`, `npm run typecheck`, `npm test` et `npm run build`.
 
