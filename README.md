@@ -6,8 +6,8 @@ Espace de travail pour faire évoluer progressivement une bibliothèque TypeScri
 
 ## Structure
 
-- `apps/dashboard` — interface React + TypeScript + Vite, actuellement un squelette visuel sans connexion au moteur.
-- `apps/server` — API de supervision expérimentale, limitée à l’interface locale, non connectée au dashboard.
+- `apps/dashboard` — interface React + TypeScript + Vite connectée à l’API de supervision locale.
+- `apps/server` — API de supervision expérimentale, limitée à l’interface locale.
 - `packages/agents` — runtime backend modulaire, fournisseur OpenAI, exécution des outils et événements en mémoire ; voir sa documentation pour les limites actuelles.
 
 Le serveur utilise la même boucle de runtime que le paquet d’agents, au travers d’une façade de supervision et d’un adaptateur de fournisseur.
@@ -17,16 +17,29 @@ Le serveur utilise la même boucle de runtime que le paquet d’agents, au trave
 - Node.js 22.12 ou supérieur
 - npm fourni avec Node.js
 
-Depuis la racine du dépôt :
+Depuis la racine du dépôt, installer les dépendances :
 
 ```bash
 npm install
+```
+
+Configurer la variable d’environnement `OPENAI_API_KEY` dans le terminal, puis démarrer le serveur :
+
+```bash
+npm run dev --workspace @agent-ia/server
+```
+
+Dans un second terminal, démarrer l’interface :
+
+```bash
 npm run dev --workspace @agent-ia/dashboard
 ```
 
-Les contrôles locaux sont `npm run lint`, `npm run typecheck`, `npm test` et `npm run build`.
+Ouvrir l’adresse `http://127.0.0.1:5173` indiquée par Vite (le port peut changer s’il est occupé). L’interface crée des agents, lance et contrôle des exécutions, et affiche les événements reçus. Les prompts et les réponses ne sont pas affichés : cette API ne fournit pas les résultats des exécutions.
 
-Le serveur expérimental se lance avec `npm run dev --workspace @agent-ia/server` après configuration de la variable d’environnement `OPENAI_API_KEY`. Il écoute uniquement sur `127.0.0.1` (port 8787 par défaut). Il ne fournit ni authentification ni persistance : ne pas l’exposer à un réseau ou à des utilisateurs non fiables. Les origines navigateur différentes de l’adresse du serveur sont refusées ; le dashboard n’est pas encore connecté.
+Le serveur écoute uniquement sur `127.0.0.1:8787`. En développement, Vite transmet les requêtes `/api` à ce port via un proxy local ; conserver le port par défaut du serveur. Le build statique et `vite preview` ne fournissent pas ce proxy et nécessitent une configuration séparée. Le serveur ne fournit ni authentification ni persistance : ne pas l’exposer à un réseau ou à des utilisateurs non fiables. Les états affichés proviennent des événements reçus, et peuvent être incomplets ou périmés en cas de déconnexion ; le serveur ne rejoue que les 100 derniers événements lors d’une connexion au flux.
+
+Les contrôles locaux sont `npm run lint`, `npm run typecheck`, `npm test` et `npm run build`.
 
 ## Contrôle des changements
 
