@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 
-const CURRENT_SCHEMA_VERSION = 3
+const CURRENT_SCHEMA_VERSION = 4
 
 // The first migration also adopts the unversioned schemas produced by earlier releases.
 const MIGRATIONS = [
@@ -38,6 +38,105 @@ const MIGRATIONS = [
       details TEXT NOT NULL
     );
     CREATE INDEX audit_entries_created_at ON audit_entries (created_at);
+  `,
+  `
+    CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE org_units (
+      id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+      kind TEXT NOT NULL CHECK (kind IN ('organization','department','team')),
+      parent_id TEXT, name TEXT NOT NULL, lead_agent_id TEXT,
+      UNIQUE(id, workspace_id),
+      FOREIGN KEY(parent_id, workspace_id) REFERENCES org_units(id,workspace_id)
+    );
+    CREATE TABLE agent_profiles (
+      agent_id TEXT PRIMARY KEY REFERENCES agents(id),
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+      team_id TEXT, role TEXT NOT NULL, specialty TEXT NOT NULL, personality TEXT NOT NULL,
+      FOREIGN KEY(team_id,workspace_id) REFERENCES org_units(id,workspace_id)
+    );
+    CREATE TRIGGER org_units_validate_insert BEFORE INSERT ON org_units BEGIN
+      SELECT RAISE(ABORT, 'invalid organization hierarchy') WHERE
+        (NEW.kind = 'organization' AND NEW.parent_id IS NOT NULL) OR
+        (NEW.kind = 'department' AND NOT EXISTS (
+          SELECT 1 FROM org_units WHERE id = NEW.parent_id AND workspace_id = NEW.workspace_id AND kind = 'organization'
+        )) OR
+        (NEW.kind = 'team' AND NOT EXISTS (
+          SELECT 1 FROM org_units WHERE id = NEW.parent_id AND workspace_id = NEW.workspace_id AND kind = 'department'
+        )) OR
+        (NEW.parent_id IS NOT NULL AND EXISTS (
+          WITH RECURSIVE ancestors(id) AS (
+            SELECT NEW.parent_id UNION
+            SELECT unit.parent_id FROM org_units AS unit JOIN ancestors ON unit.id = ancestors.id
+              WHERE unit.workspace_id = NEW.workspace_id AND unit.parent_id IS NOT NULL
+          ) SELECT 1 FROM ancestors WHERE id = NEW.id
+        ));
+    END;
+    CREATE TRIGGER org_units_validate_update BEFORE UPDATE OF id, workspace_id, kind, parent_id ON org_units BEGIN
+      SELECT RAISE(ABORT, 'invalid organization hierarchy') WHERE
+        (NEW.kind = 'organization' AND NEW.parent_id IS NOT NULL) OR
+        (NEW.kind = 'department' AND NOT EXISTS (
+          SELECT 1 FROM org_units WHERE id = NEW.parent_id AND workspace_id = NEW.workspace_id AND kind = 'organization'
+        )) OR
+        (NEW.kind = 'team' AND NOT EXISTS (
+          SELECT 1 FROM org_units WHERE id = NEW.parent_id AND workspace_id = NEW.workspace_id AND kind = 'department'
+        )) OR
+        (NEW.parent_id IS NOT NULL AND EXISTS (
+          WITH RECURSIVE ancestors(id) AS (
+            SELECT NEW.parent_id UNION
+            SELECT unit.parent_id FROM org_units AS unit JOIN ancestors ON unit.id = ancestors.id
+              WHERE unit.workspace_id = NEW.workspace_id AND unit.parent_id IS NOT NULL
+          ) SELECT 1 FROM ancestors WHERE id = NEW.id
+        )) OR EXISTS (
+          SELECT 1 FROM org_units AS child WHERE child.workspace_id = NEW.workspace_id AND child.parent_id = NEW.id AND
+            ((child.kind = 'department' AND NEW.kind <> 'organization') OR
+             (child.kind = 'team' AND NEW.kind <> 'department') OR child.kind = 'organization')
+        );
+    END;
+    CREATE TRIGGER org_units_leader_insert BEFORE INSERT ON org_units WHEN NEW.lead_agent_id IS NOT NULL BEGIN
+      SELECT RAISE(ABORT, 'team leader must be a member') WHERE NEW.kind <> 'team' OR NOT EXISTS (
+        SELECT 1 FROM agent_profiles WHERE agent_id = NEW.lead_agent_id AND workspace_id = NEW.workspace_id AND team_id = NEW.id
+      );
+    END;
+    CREATE TRIGGER org_units_leader_update BEFORE UPDATE OF id, workspace_id, kind, lead_agent_id ON org_units WHEN NEW.lead_agent_id IS NOT NULL BEGIN
+      SELECT RAISE(ABORT, 'team leader must be a member') WHERE NEW.kind <> 'team' OR NOT EXISTS (
+        SELECT 1 FROM agent_profiles WHERE agent_id = NEW.lead_agent_id AND workspace_id = NEW.workspace_id AND team_id = NEW.id
+      );
+    END;
+    CREATE TRIGGER agent_profiles_validate_insert BEFORE INSERT ON agent_profiles WHEN NEW.team_id IS NOT NULL BEGIN
+      SELECT RAISE(ABORT, 'agent profile team must be a team unit') WHERE NOT EXISTS (
+        SELECT 1 FROM org_units WHERE id = NEW.team_id AND workspace_id = NEW.workspace_id AND kind = 'team'
+      );
+    END;
+    CREATE TRIGGER agent_profiles_validate_update BEFORE UPDATE OF agent_id, workspace_id, team_id ON agent_profiles BEGIN
+      SELECT RAISE(ABORT, 'agent profile team must be a team unit') WHERE NEW.team_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM org_units WHERE id = NEW.team_id AND workspace_id = NEW.workspace_id AND kind = 'team'
+      );
+      SELECT RAISE(ABORT, 'team leader must remain a member') WHERE EXISTS (
+        SELECT 1 FROM org_units WHERE workspace_id = OLD.workspace_id AND lead_agent_id = OLD.agent_id
+          AND (NEW.workspace_id <> OLD.workspace_id OR NEW.agent_id <> OLD.agent_id OR NEW.team_id IS NOT org_units.id)
+      );
+    END;
+    CREATE TRIGGER agent_profiles_leader_delete BEFORE DELETE ON agent_profiles BEGIN
+      SELECT RAISE(ABORT, 'team leader must remain a member') WHERE EXISTS (
+        SELECT 1 FROM org_units WHERE workspace_id = OLD.workspace_id AND lead_agent_id = OLD.agent_id
+      );
+    END;
+  `,
+  `
+    CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE org_units (
+      id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+      kind TEXT NOT NULL CHECK (kind IN ('organization','department','team')),
+      parent_id TEXT, name TEXT NOT NULL, lead_agent_id TEXT,
+      UNIQUE(id, workspace_id),
+      FOREIGN KEY(parent_id, workspace_id) REFERENCES org_units(id,workspace_id)
+    );
+    CREATE TABLE agent_profiles (
+      agent_id TEXT PRIMARY KEY REFERENCES agents(id),
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+      team_id TEXT, role TEXT NOT NULL, specialty TEXT NOT NULL, personality TEXT NOT NULL,
+      FOREIGN KEY(team_id,workspace_id) REFERENCES org_units(id,workspace_id)
+    );
   `,
 ]
 
@@ -85,6 +184,11 @@ function validateBaseline(db: DatabaseSync): void {
 
 /** Apply all pending migrations atomically. A failed migration leaves the old schema untouched. */
 export function migrateSchema(db: DatabaseSync): void {
+  // SQLite foreign keys are connection-local; setting this inside a transaction is a no-op.
+  db.exec('PRAGMA foreign_keys = ON')
+  if (Number(db.prepare('PRAGMA foreign_keys').get()?.foreign_keys) !== 1) {
+    throw new Error('SQLite foreign keys must be enabled outside a transaction')
+  }
   db.exec('BEGIN IMMEDIATE')
   try {
     const version = Number(db.prepare('PRAGMA user_version').get()?.user_version)

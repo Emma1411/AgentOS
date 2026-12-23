@@ -111,6 +111,9 @@ export class SqliteRunStore implements AgentMemoryStore {
     }
   }
 
+  /** Connexion partagée avec les autres services SQLite. */
+  get connection(): DatabaseSync { return this.db }
+
   saveRun(run: StoredRun): void {
     this.db.prepare('INSERT INTO runs (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data')
       .run(run.runId, JSON.stringify(run))

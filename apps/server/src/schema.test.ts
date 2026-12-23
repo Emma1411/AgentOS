@@ -4,12 +4,15 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SqliteRunStore } from './run-store.js'
+import { migrateSchema } from './schema.js'
 
 const oldSchema = `
   CREATE TABLE runs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE events (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, run_id TEXT NOT NULL, data TEXT NOT NULL);
   CREATE INDEX events_run ON events (run_id);
 `
+
+const dropV4 = 'DROP TABLE agent_profiles; DROP TABLE org_units; DROP TABLE workspaces;'
 
 describe('SQLite schema migrations', () => {
   it('adopts an actual unversioned runs/events database and preserves its data', async () => {
@@ -31,7 +34,7 @@ describe('SQLite schema migrations', () => {
       expect(store.getRun('run-1')?.output).toBe('old')
       store.close()
       const check = new DatabaseSync(path)
-      expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(3)
+      expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(4)
       check.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -92,7 +95,7 @@ describe('SQLite schema migrations', () => {
       await initial.set('global', 'fact', { value: 42 })
       initial.close()
       const v1 = new DatabaseSync(path)
-      v1.exec('DROP TABLE audit_entries; DROP TABLE approval_requests; DROP TABLE tool_policies; DROP TABLE run_transcripts; PRAGMA user_version = 1')
+      v1.exec(`${dropV4} DROP TABLE audit_entries; DROP TABLE approval_requests; DROP TABLE tool_policies; DROP TABLE run_transcripts; PRAGMA user_version = 1`)
       v1.close()
       const migrated = new SqliteRunStore(path)
       expect(migrated.getRun('old')?.output).toBe('preserved')
@@ -106,7 +109,7 @@ describe('SQLite schema migrations', () => {
       })
       reopened.close()
       const db = new DatabaseSync(path)
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(3)
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(4)
       db.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -121,7 +124,7 @@ describe('SQLite schema migrations', () => {
       initial.saveRun({ runId: 'old', status: 'completed' })
       initial.close()
       const db = new DatabaseSync(path)
-      db.exec('DROP TABLE audit_entries; DROP TABLE approval_requests; DROP TABLE tool_policies; CREATE TABLE approval_requests (wrong TEXT); PRAGMA user_version = 2')
+      db.exec(`${dropV4} DROP TABLE audit_entries; DROP TABLE approval_requests; DROP TABLE tool_policies; CREATE TABLE approval_requests (wrong TEXT); PRAGMA user_version = 2`)
       db.close()
       expect(() => new SqliteRunStore(path)).toThrow()
       const check = new DatabaseSync(path)
@@ -149,6 +152,44 @@ describe('SQLite schema migrations', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('upgrades v3 to org_units without changing legacy data and enables foreign keys', () => {
+    const db = new DatabaseSync(':memory:')
+    migrateSchema(db)
+    db.exec(`${dropV4} PRAGMA user_version = 3; INSERT INTO agents VALUES ('legacy', '{"name":"Legacy"}')`)
+    db.exec('PRAGMA foreign_keys = OFF')
+    migrateSchema(db)
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(4)
+    expect(db.prepare('PRAGMA foreign_keys').get()?.foreign_keys).toBe(1)
+    expect(db.prepare('SELECT data FROM agents WHERE id = ?').get('legacy')?.data).toBe('{"name":"Legacy"}')
+    expect(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('workspaces', 'org_units', 'agent_profiles') ORDER BY name").all()).toEqual([
+      { name: 'agent_profiles' }, { name: 'org_units' }, { name: 'workspaces' },
+    ])
+    db.exec("INSERT INTO workspaces VALUES ('workspace-1', 'Workspace'); INSERT INTO org_units VALUES ('org-1', 'workspace-1', 'organization', NULL, 'Org', NULL); INSERT INTO org_units VALUES ('dept-1', 'workspace-1', 'department', 'org-1', 'Dept', NULL); INSERT INTO org_units VALUES ('team-1', 'workspace-1', 'team', 'dept-1', 'Team', NULL); INSERT INTO agent_profiles VALUES ('legacy', 'workspace-1', 'team-1', 'Lead', 'Operations', 'Calm'); UPDATE org_units SET lead_agent_id = 'legacy' WHERE id = 'team-1'")
+    expect(db.prepare('SELECT team_id, role FROM agent_profiles WHERE agent_id = ?').get('legacy')).toEqual({ team_id: 'team-1', role: 'Lead' })
+    expect(() => db.prepare("UPDATE agent_profiles SET team_id = 'missing' WHERE agent_id = 'legacy'").run()).toThrow()
+    expect(() => db.exec("INSERT INTO org_units VALUES ('bad', 'workspace-1', 'department', 'team-1', 'Bad', NULL)")).toThrow(/hierarchy/i)
+    expect(() => db.exec("UPDATE org_units SET parent_id = 'team-1' WHERE id = 'org-1'")).toThrow(/hierarchy/i)
+    expect(() => db.exec("UPDATE org_units SET lead_agent_id = 'unknown' WHERE id = 'team-1'")).toThrow(/leader/i)
+    expect(() => db.exec("UPDATE agent_profiles SET team_id = 'dept-1' WHERE agent_id = 'legacy'")).toThrow(/team/i)
+    expect(() => db.exec("DELETE FROM agent_profiles WHERE agent_id = 'legacy'")).toThrow(/leader/i)
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    migrateSchema(db)
+    expect(db.prepare('SELECT count(*) AS n FROM workspaces').get()?.n).toBe(1)
+    db.close()
+  })
+
+  it('rolls back an unsuccessful org_units v4 upgrade', () => {
+    const db = new DatabaseSync(':memory:')
+    migrateSchema(db)
+    db.exec(`${dropV4} CREATE TABLE org_units (wrong TEXT); INSERT INTO runs VALUES ('old', 'keep'); PRAGMA user_version = 3`)
+    expect(() => migrateSchema(db)).toThrow()
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(3)
+    expect(db.prepare('SELECT data FROM runs WHERE id = ?').get('old')?.data).toBe('keep')
+    expect(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'workspaces'").get()).toBeUndefined()
+    expect(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'org_units'").get()).toEqual({ name: 'org_units' })
+    db.close()
   })
 
   it('refuses unrelated unversioned databases and incorrect event indexes', () => {
