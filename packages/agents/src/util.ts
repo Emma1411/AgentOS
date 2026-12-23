@@ -32,7 +32,8 @@ export function mergeFields(target: any, source: any): void {
   if (!isRecord(target) || !isRecord(source)) return
 
   for (const key of Object.keys(source)) {
-    if (unsafeObjectKeys.has(key)) continue
+    // Keep this explicit guard adjacent to dynamic property writes for security analysis.
+    if (key === '__proto__' || key === 'prototype' || key === 'constructor') continue
 
     const value = source[key]
     if (Array.isArray(value)) {
