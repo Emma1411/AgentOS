@@ -7,7 +7,7 @@
 import OpenAI from 'openai'
 import type { ChatCompletion, ChatCompletionMessageParam } from 'openai/resources/chat/completions'
 import { Agent, Response } from './types.js'
-import type { RunBudget } from './budget.js'
+import type { BudgetConsumption, RunBudget } from './budget.js'
 import { requestCompletion } from './openai-adapter.js'
 import {
   AgentRuntime,
@@ -134,7 +134,10 @@ export interface AgentRunOptions {
   timeoutMs?: number
   maxRetries?: number
   budget?: RunBudget
+  budgetConsumption?: BudgetConsumption
   signal?: AbortSignal
+  onBeforeModelRequest?: () => void | Promise<void>
+  onBeforeToolCall?: () => void | Promise<void>
   onCheckpoint?: (checkpoint: AgentRunCheckpoint) => void | Promise<void>
 }
 
@@ -144,6 +147,10 @@ export interface AgentRunCheckpoint {
   contextVariables: Record<string, unknown>
   maxTurns: number
   remainingTurns: number
+  budgetConsumption?: BudgetConsumption
+  checkpointedAt?: number
+  eventSequence?: number
+  recoverySafe?: boolean
   budget?: RunBudget
   modelOverride?: string
 }
@@ -317,7 +324,10 @@ export class MonitoringRuntime {
         timeoutMs: options.timeoutMs,
         maxRetries: options.maxRetries,
         budget: options.budget,
+        budgetConsumption: options.budgetConsumption,
         signal: options.signal,
+        onBeforeModelRequest: options.onBeforeModelRequest,
+        onBeforeToolCall: options.onBeforeToolCall,
         onCheckpoint: options.onCheckpoint && ((checkpoint) => {
           this.setActiveAgent(control, checkpoint.agent)
           return options.onCheckpoint!({
@@ -326,6 +336,8 @@ export class MonitoringRuntime {
             contextVariables: checkpoint.contextVariables,
             maxTurns: options.maxTurns ?? 8,
             remainingTurns: checkpoint.remainingTurns,
+            ...(checkpoint.budgetConsumption ? { budgetConsumption: checkpoint.budgetConsumption } : {}),
+            ...(checkpoint.checkpointedAt === undefined ? {} : { checkpointedAt: checkpoint.checkpointedAt }),
             ...(options.budget ? { budget: { ...options.budget } } : {}),
             ...(options.modelOverride ? { modelOverride: options.modelOverride } : {}),
           })

@@ -149,12 +149,31 @@ export class SqliteRunStore implements AgentMemoryStore {
   }
 
   saveCheckpoint(runId: string, checkpoint: AgentRunCheckpoint): void {
-    this.db.prepare('INSERT OR REPLACE INTO checkpoints (run_id, data) VALUES (?, ?)').run(runId, JSON.stringify(checkpoint))
+    const eventSequence = Number(this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM events WHERE run_id = ?').get(runId)?.seq ?? 0)
+    this.db.prepare('INSERT OR REPLACE INTO checkpoints (run_id, data) VALUES (?, ?)')
+      .run(runId, JSON.stringify({ ...checkpoint, eventSequence, recoverySafe: true }))
+  }
+
+  markCheckpointUnsafe(runId: string): void {
+    const row = this.db.prepare('SELECT data FROM checkpoints WHERE run_id = ?').get(runId)
+    if (!row) return
+    const checkpoint = JSON.parse(String(row.data)) as AgentRunCheckpoint
+    this.db.prepare('UPDATE checkpoints SET data = ? WHERE run_id = ?')
+      .run(JSON.stringify({ ...checkpoint, recoverySafe: false }), runId)
   }
 
   getCheckpoint(runId: string): AgentRunCheckpoint | undefined {
     const row = this.db.prepare('SELECT data FROM checkpoints WHERE run_id = ?').get(runId)
     return row ? JSON.parse(String(row.data)) as AgentRunCheckpoint : undefined
+  }
+
+  hasUnsafeActivityAfterCheckpoint(runId: string, eventSequence: number): boolean {
+    const rows = this.db.prepare('SELECT data FROM events WHERE run_id = ? AND seq > ? ORDER BY seq').iterate(runId, eventSequence)
+    for (const row of rows) {
+      const event = JSON.parse(String(row.data)) as MonitoringRuntimeEvent
+      if (!['run.failed', 'run.stopped', 'run.cancelled', 'run.paused', 'run.resumed'].includes(event.type)) return true
+    }
+    return false
   }
 
   saveRecoveryRun(run: StoredRun, checkpoint: AgentRunCheckpoint): void {
