@@ -94,6 +94,38 @@ describe('AgentRuntime', () => {
       .toEqual({ from: 'Coordinator', to: 'Specialist' })
   })
 
+  it('awaits an asynchronous tool before the next model turn', async () => {
+    let release!: (value: string) => void
+    const tool = vi.fn(() => new Promise<string>((resolve) => { release = resolve }))
+    const provider = providerWith(
+      { message: { role: 'assistant', tool_calls: [{ id: 'tool-1', function: { name: 'async-tool', arguments: '{}' } }] } },
+      { message: { role: 'assistant', content: 'done' } },
+    )
+    const handle = new AgentRuntime(provider).start({
+      agent: new Agent({ functions: [{ name: 'async-tool', func: tool, descriptor: { name: 'async-tool', description: 'async', parameters: {} } }] }),
+      messages: [],
+    })
+    await vi.waitFor(() => expect(tool).toHaveBeenCalledOnce())
+    expect(provider.complete).toHaveBeenCalledTimes(1)
+    release('resolved result')
+    const result = await handle.promise
+    expect(result.response.messages).toContainEqual(expect.objectContaining({ role: 'tool', content: 'resolved result' }))
+    expect(provider.complete).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancels a run waiting for an asynchronous tool without waiting for the tool', async () => {
+    const tool = vi.fn(() => new Promise<string>(() => {}))
+    const provider = providerWith({ message: { role: 'assistant', tool_calls: [{ id: 'tool-1', function: { name: 'slow', arguments: '{}' } }] } })
+    const handle = new AgentRuntime(provider).start({
+      agent: new Agent({ functions: [{ name: 'slow', func: tool, descriptor: { name: 'slow', description: 'slow', parameters: {} } }] }),
+      messages: [],
+    })
+    await vi.waitFor(() => expect(tool).toHaveBeenCalledOnce())
+    handle.cancel('stop while waiting')
+    await expect(handle.promise).rejects.toThrow('stop while waiting')
+    expect(handle.status).toBe('cancelled')
+  })
+
   it('enforces a finite turn limit', async () => {
     const provider = providerWith(
       { message: { role: 'assistant', content: 'first' } },
@@ -141,6 +173,46 @@ describe('AgentRuntime', () => {
 
     await expect(handle.promise).rejects.toMatchObject({ name: 'BudgetExceededError', limit: 'tokens' })
     expect(tool).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    undefined,
+    { promptTokens: 1 },
+    { promptTokens: -1, completionTokens: 2 },
+    { promptTokens: NaN, completionTokens: 2 },
+    { promptTokens: 1.5, completionTokens: 2 },
+    { promptTokens: Number.MAX_SAFE_INTEGER, completionTokens: 1 },
+  ])('stops token-budgeted runs before tools when provider usage is unusable: %j', async (usage) => {
+    const tool = vi.fn(() => 'called')
+    const provider = providerWith({
+      message: { role: 'assistant', tool_calls: [{ id: 'call', function: { name: 'work', arguments: '{}' } }] },
+      usage,
+    })
+    const events = new InMemoryEventStore()
+    const handle = new AgentRuntime(provider, events).start({
+      agent: new Agent({ functions: [{ name: 'work', func: tool, descriptor: { name: 'work', description: 'work', parameters: {} } }] }),
+      messages: [], budget: { maxTotalTokens: 10 },
+    })
+    await expect(handle.promise).rejects.toMatchObject({ name: 'BudgetUsageUnavailableError' })
+    expect(tool).not.toHaveBeenCalled()
+    expect(provider.complete).toHaveBeenCalledOnce()
+    expect(events.list(handle.id).map((event) => event.type)).toContain('model.completed')
+  })
+
+  it('accepts explicitly reported zero token usage and allows missing usage without a token budget', async () => {
+    const zero = providerWith({ message: { role: 'assistant', content: 'ok' }, usage: { promptTokens: 0, completionTokens: 0 } })
+    await expect(new AgentRuntime(zero).start({ agent: new Agent(), messages: [], budget: { maxTotalTokens: 1 } }).promise)
+      .resolves.toMatchObject({ status: 'completed' })
+    const absent = providerWith({ message: { role: 'assistant', content: 'ok' } })
+    await expect(new AgentRuntime(absent).start({ agent: new Agent(), messages: [], budget: { maxToolCalls: 1 } }).promise)
+      .resolves.toMatchObject({ status: 'completed' })
+  })
+
+  it('rejects budgets exceeding safe integer precision', async () => {
+    const provider = providerWith({ message: { role: 'assistant', content: 'not called' } })
+    const handle = new AgentRuntime(provider).start({ agent: new Agent(), messages: [], budget: { maxTotalTokens: Number.MAX_SAFE_INTEGER + 1 } })
+    await expect(handle.promise).rejects.toThrow('maxTotalTokens')
+    expect(provider.complete).not.toHaveBeenCalled()
   })
 
   it('aborts a run when its duration budget expires', async () => {
@@ -280,6 +352,39 @@ describe('AgentRuntime', () => {
     await expect(handle.promise).resolves.toMatchObject({ status: 'completed' })
     expect(complete).toHaveBeenCalledTimes(2)
     expect(events.list(handle.id).some((event) => event.type === 'model.retry')).toBe(true)
+  })
+
+  it('does not retry a failed model call when a token budget is active', async () => {
+    const complete = vi.fn().mockRejectedValueOnce(new Error('provider failed')).mockResolvedValueOnce({
+      message: { role: 'assistant', content: 'unexpected' }, usage: { promptTokens: 1, completionTokens: 1 },
+    })
+    const events = new InMemoryEventStore()
+    const handle = new AgentRuntime({ complete }, events).start({
+      agent: new Agent(), messages: [], maxRetries: 3, budget: { maxTotalTokens: 100 },
+    })
+    await expect(handle.promise).rejects.toThrow('provider failed')
+    expect(complete).toHaveBeenCalledOnce()
+    expect(complete.mock.calls[0][0]).toMatchObject({ disableProviderRetries: true })
+    expect(events.list(handle.id).some((event) => event.type === 'model.retry')).toBe(false)
+  })
+
+  it('does not retry a timed-out model call with a token budget', async () => {
+    const complete = vi.fn(() => new Promise<ModelResult>(() => {}))
+    const handle = new AgentRuntime({ complete }).start({
+      agent: new Agent(), messages: [], timeoutMs: 20, maxRetries: 2, budget: { maxTotalTokens: 100 },
+    })
+    await expect(handle.promise).rejects.toThrow('Model request timed out')
+    expect(complete).toHaveBeenCalledOnce()
+  })
+
+  it('retains configured retries for other budget types', async () => {
+    const complete = vi.fn().mockRejectedValueOnce(new Error('temporary')).mockResolvedValueOnce({ message: { role: 'assistant', content: 'ok' } })
+    const handle = new AgentRuntime({ complete }).start({
+      agent: new Agent(), messages: [], maxRetries: 1, budget: { maxToolCalls: 1 },
+    })
+    await expect(handle.promise).resolves.toMatchObject({ status: 'completed' })
+    expect(complete).toHaveBeenCalledTimes(2)
+    expect(complete.mock.calls[0][0]).not.toHaveProperty('disableProviderRetries')
   })
 
   it('times out even when the provider ignores cancellation', async () => {

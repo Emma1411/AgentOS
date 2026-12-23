@@ -14,7 +14,7 @@ Le serveur utilise la même boucle de runtime que le paquet d’agents, au trave
 
 ## Prérequis et démarrage
 
-- Node.js 22.12 ou supérieur
+- Node.js 22.13 ou supérieur (`node:sqlite` est encore expérimental sur certaines versions de Node.js)
 - npm fourni avec Node.js
 
 Depuis la racine du dépôt, installer les dépendances :
@@ -23,7 +23,7 @@ Depuis la racine du dépôt, installer les dépendances :
 npm install
 ```
 
-Le serveur peut démarrer sans clé. Démarrez-le, puis configurez OpenAI ou DeepSeek dans le panneau « Fournisseur IA » du dashboard ; la clé ne reste qu’en mémoire jusqu’au redémarrage. Pour la configurer au démarrage au lieu du dashboard, définissez `OPENAI_API_KEY` (OpenAI) ou `OPENAI_API_KEY` avec `MODEL_PROVIDER=deepseek` (DeepSeek) avant de lancer le serveur :
+Le serveur peut démarrer sans clé. Démarrez-le, puis configurez le fournisseur dans le panneau « Fournisseur IA » du dashboard. L’application est locale et mono-utilisateur, sans inscription ni connexion : chaque personne utilise ses propres clés. Le serveur démarré par le script utilise le coffre de clés du système ; si celui-ci est indisponible, la configuration échoue sans enregistrer la clé dans SQLite. Pour configurer une clé au démarrage, définissez `LLM_API_KEY` et, si nécessaire, `MODEL_PROVIDER`. `OPENAI_API_KEY` reste accepté pour OpenAI uniquement.
 
 ```bash
 npm run dev --workspace @agent-ia/server
@@ -35,11 +35,54 @@ Dans un second terminal, démarrer l’interface :
 npm run dev --workspace @agent-ia/dashboard
 ```
 
-Ouvrir l’adresse `http://127.0.0.1:5173` indiquée par Vite (le port peut changer s’il est occupé). L’interface crée des agents, lance et contrôle des exécutions, propose OpenAI et DeepSeek avec sélection du modèle, et affiche le résultat final ainsi que les événements. La clé n’est jamais enregistrée dans le stockage navigateur ; elle est transmise au serveur local et conservée en mémoire jusqu’à l’arrêt du serveur.
+Ouvrir l’adresse `http://127.0.0.1:5173` indiquée par Vite (le port peut changer s’il est occupé). L’interface crée des agents avec un fournisseur et un modèle propres, lance et contrôle des exécutions, et affiche le résultat final ainsi que les événements. OpenAI et DeepSeek sont proposés mais leur boucle réelle d’appels d’outils n’a pas encore été vérifiée. Les clés ne sont enregistrées ni dans le stockage navigateur ni dans SQLite ; elles sont transmises au serveur local, conservées en mémoire pendant la session et, via le script de démarrage, dans le coffre système.
 
-Le serveur écoute uniquement sur `127.0.0.1:8787`. En développement, Vite transmet les requêtes `/api` à ce port via un proxy local ; conserver le port par défaut du serveur. Le build statique et `vite preview` ne fournissent pas ce proxy et nécessitent une configuration séparée. Le serveur ne fournit ni authentification ni persistance : ne pas l’exposer à un réseau ou à des utilisateurs non fiables. Les états affichés proviennent des événements reçus, et peuvent être incomplets ou périmés en cas de déconnexion ; le serveur ne rejoue que les 100 derniers événements lors d’une connexion au flux.
+Le serveur écoute uniquement sur `127.0.0.1:8787`. En développement, Vite transmet les requêtes `/api` à ce port via un proxy local ; conserver le port par défaut du serveur. Le build statique et `vite preview` ne fournissent pas ce proxy et nécessitent une configuration séparée. Le serveur ne fournit aucune authentification : ne pas l’exposer à un réseau ou à des utilisateurs non fiables.
+
+Les agents, le choix du fournisseur par défaut, les exécutions, événements et checkpoints sont conservés dans le fichier SQLite `agent-ia.db` du répertoire de lancement ; `DB_PATH` permet de choisir un autre chemin. **Ces données, y compris les prompts et contextes des checkpoints, sont enregistrées en clair** : protégez et sauvegardez ce fichier en conséquence. Seul un serveur à la fois doit utiliser la base. Les exécutions actives au redémarrage sont marquées échouées. L'historique est accessible par `GET /api/runs?limit=50&before=<curseur>` : `nextCursor` permet de demander la page suivante. Une reprise explicite par l’API repart du dernier tour complet avec les tours restants : les outils du tour interrompu peuvent être rejoués et chaque reprise constitue une nouvelle branche. Les checkpoints anciens sans nombre de tours restants et les exécutions avec budget ne sont pas récupérables tant que leur consommation n'est pas persistée de manière fiable. Le dashboard ne recharge pas encore les anciens runs et le flux SSE ne rejoue que les 100 derniers événements conservés en mémoire pendant la session courante.
+
+Les budgets disponibles limitent les tours, tokens, durée, appels d’outil et transferts ; ils ne constituent pas une limite de facturation. La gestion des équipes et le suivi des coûts ne sont pas encore implémentés.
+
+Lorsqu'un budget de tokens est demandé, chaque réponse modèle réussie doit fournir un usage valide d'entrée et de sortie : sinon l'exécution échoue avant de lancer les outils ou un autre tour. L'appel déjà envoyé peut néanmoins être facturé. La vérification intervient après la réponse : celle-ci peut dépasser la limite avant que le moteur ne puisse l'arrêter ; des tentatives échouées ou annulées peuvent aussi être facturées sans usage retourné. Une limite de tokens n'est donc pas un plafond garanti de consommation ni de facturation.
+
+Avec un budget de tokens, le moteur ne réessaie pas automatiquement une requête modèle échouée, et les adaptateurs OpenAI intégrés demandent au SDK de ne pas réessayer non plus. Les fournisseurs personnalisés doivent respecter `disableProviderRetries` ; le moteur ne peut pas empêcher des réessais internes qu'ils effectueraient malgré cette consigne. Sans budget de tokens, les politiques de réessai existantes restent inchangées.
+
+`GET /api/runs/<id>/usage` récapitule les tokens figurant dans les événements `model.completed` enregistrés en SQLite. `reportedTokens` vaut `null` lorsqu'aucune réponse avec usage exploitable n'a été observée ; un zéro fourni explicitement reste zéro. La réponse indique aussi le nombre de réponses exploitables ou sans usage exploitable, de tours ayant demandé un modèle et de tentatives de réessai observées. Ces compteurs ne prouvent pas que tous les événements ont été persistés ; des appels échoués ou annulés peuvent également être facturés sans usage retourné. Le champ `completeness` reste donc `unknown` : ce récapitulatif n'est ni une facture ni une limite de coût. Chaque reprise étant un nouveau run, les chiffres ne comprennent pas ceux de la branche d'origine. Les prix et coûts ne sont pas calculés.
+
+Pour une exécution terminée avec succès, `GET /api/runs/<id>/messages` renvoie les messages initiaux et ceux produits pendant l'exécution, y compris les résultats d'outils et la réponse finale. Lors d'une reprise, la liste commence par le checkpoint utilisé pour cette nouvelle branche ; elle n'inclut pas les échanges perdus après ce checkpoint. Ce n'est pas une archive complète des requêtes fournisseur : les instructions système, les métadonnées des requêtes et les tentatives ayant échoué ne sont pas conservées ici. Pour les anciennes exécutions, les échecs, les arrêts ou en cas d'échec d'enregistrement, l'historique n'est pas disponible et l'API renvoie 404. L'enregistrement est limité à 2 000 000 octets JSON ; au-delà, le résultat final est enregistré séparément lorsque possible. **Les messages et résultats d'outils sont stockés en clair et peuvent contenir des données sensibles.**
+
+`GET /api/runs/<id>/checkpoint-messages` permet de consulter les messages du dernier checkpoint disponible, notamment après un échec ou un arrêt. La réponse indique toujours `source: "checkpoint"` et `complete: false` : elle ne contient pas les échanges ni les effets des outils survenus après ce checkpoint. Aucun checkpoint n'existe avant le premier tour d'outils complet ; la route renvoie alors 404. Les checkpoints anciens peuvent être consultables sans pouvoir être repris, et la consultation ne garantit ni la possibilité ni la sécurité d'une reprise. Les variables de contexte ne sont pas renvoyées par cette route ; les messages eux-mêmes restent sensibles et stockés en clair.
+
+Le schéma SQLite est versionné avec `PRAGMA user_version`. Au premier démarrage, les anciennes bases AgentIA non versionnées reconnues sont adoptées et complétées dans une transaction ; une erreur annule la migration. Les bases non reconnues, incompatibles ou de version plus récente sont refusées. Avant une mise à jour, arrêter le serveur et sauvegarder la base ainsi que ses éventuels fichiers SQLite associés ; aucun retour arrière automatique vers une ancienne version de l'application n'est prévu.
+
+La mémoire backend est persistée dans la même base SQLite. L'API locale `GET /api/memory?scope=global&key=example` lit une entrée, `PUT` avec le corps JSON `{"value": ...}` la crée ou la remplace, et `DELETE` la supprime de façon idempotente. Les écritures et suppressions exigent `Content-Type: application/json`. Les identifiants de portée et de clé sont limités à 128 caractères ASCII alphanumériques, points, tirets, deux-points et soulignements ; ils doivent commencer par un caractère alphanumérique. Une valeur JSON est limitée à 12 000 octets sérialisés ; le corps de la requête reste limité à 16 384 octets. Une entrée absente renvoie 404, une valeur JSON `null` est conservée comme telle.
+
+**Les portées sont des espaces de noms, pas des permissions** : toute personne ou tout processus pouvant accéder à l'API locale peut lire et modifier toutes les entrées dont il connaît la portée et la clé. La mémoire est enregistrée en clair ; ne pas y stocker de clés API ni de secrets. Elle n'est pas injectée automatiquement dans les prompts et aucun agent n'y accède sans intégration explicite. Aucun quota global, expiration, contrôle d'accès ou chiffrement n'est encore fourni. Si un runtime personnalisé est injecté au serveur, son propre adaptateur `AgentMemoryStore` est utilisé par l'API ; il faut lui injecter le même stockage SQLite pour obtenir la persistance.
+
+Si l’enregistrement initial d’une exécution échoue, son lancement est refusé. Une erreur d’écriture ultérieure d’un résultat ou d’un événement est signalée dans les logs du serveur ; la persistance de cette donnée n’est alors pas garantie.
 
 Les contrôles locaux sont `npm run lint`, `npm run typecheck`, `npm test` et `npm run build`.
+
+### Essai réel d'un fournisseur
+
+Un essai optionnel vérifie la boucle complète : requête modèle, exécution locale d'un outil, puis réponse finale reprenant son résultat. Il utilise le fournisseur configurable du serveur et des données fictives, sans créer de serveur ni de base SQLite. Il est ignoré par défaut. **Il envoie des requêtes réelles potentiellement facturées** ; le budget de tokens ne garantit pas de plafond de facturation. Une réussite ne valide que le fournisseur et le modèle effectivement testés, à la date de l'essai. Les tests ordinaires incluent une boucle passant par le SDK avec transport HTTP simulé : elle ne remplace pas l'essai réel.
+
+Dans le même terminal PowerShell, sélectionner `openai` ou `deepseek` et saisir sa clé de manière masquée, sans la coller dans le chat. La clé reste dans l'environnement de ce processus et n'est pas lue depuis le coffre système :
+
+```powershell
+$env:AGENT_IA_REAL_PROVIDER = 'openai' # ou 'deepseek'
+$keyName = if ($env:AGENT_IA_REAL_PROVIDER -eq 'openai') { 'OPENAI_API_KEY' } else { 'DEEPSEEK_API_KEY' }
+[Environment]::SetEnvironmentVariable($keyName, [System.Net.NetworkCredential]::new('', (Read-Host 'Clé API' -AsSecureString)).Password, 'Process')
+npm run build --workspace @agent-ia/agents
+npm run test --workspace @agent-ia/server -- src/real-providers.test.ts
+```
+
+Les modèles par défaut sont ceux configurés par le serveur ; `AGENT_IA_REAL_MODEL` permet de choisir un autre modèle. L'essai OpenAI refuse une variable `OPENAI_BASE_URL` définie pour éviter d'envoyer la clé à une destination inattendue. Répéter séparément pour chaque fournisseur ; un échec ou une absence de clé ne constitue pas une validation. Après l'essai, supprimer les variables de ce terminal ou fermer celui-ci :
+
+```powershell
+[Environment]::SetEnvironmentVariable($keyName, $null, 'Process')
+Remove-Item Env:AGENT_IA_REAL_PROVIDER, Env:AGENT_IA_REAL_MODEL -ErrorAction SilentlyContinue
+```
 
 ## Contrôle des changements
 

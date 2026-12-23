@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import OpenAI from 'openai'
 import type { ChatCompletion } from 'openai/resources/chat/completions'
 import { Agent, Result, type AgentFunction } from './types.js'
 import {
@@ -6,6 +7,7 @@ import {
   AgentWorkflow,
   InMemoryAgentMemory,
   InMemoryRuntimeEventStore,
+  OpenAIModelProvider,
   type AgentModelProvider,
 } from './monitoring-runtime.js'
 
@@ -79,7 +81,7 @@ describe('MonitoringRuntime', () => {
     }
     const provider = vi.fn<AgentModelProvider['complete']>()
       .mockResolvedValueOnce(completion('', { toolCalls: [{
-        id: 'call-1', type: 'function', index: 0,
+        id: 'call-1', type: 'function',
         function: { name: 'lookup', arguments: '{"key":"safe"}' },
       }] }))
       .mockResolvedValueOnce(completion('done'))
@@ -124,7 +126,7 @@ describe('MonitoringRuntime', () => {
     await vi.waitFor(() => expect(provider).toHaveBeenCalledOnce())
     expect(runtime.pauseRun('pause-1')).toBe(true)
     releaseFirst(completion('', { toolCalls: [{
-      id: 'call-continue', type: 'function', index: 0,
+      id: 'call-continue', type: 'function',
       function: { name: 'continue', arguments: '{}' },
     }] }))
     await vi.waitFor(() => expect(runtime.getRunStatus('pause-1')).toBe('paused'))
@@ -162,7 +164,7 @@ describe('MonitoringRuntime', () => {
     }
     const provider = vi.fn<AgentModelProvider['complete']>()
       .mockResolvedValueOnce(completion('', { toolCalls: [{
-        id: 'call', type: 'function', index: 0, function: { name: 'lookup', arguments: '{}' },
+        id: 'call', type: 'function', function: { name: 'lookup', arguments: '{}' },
       }] }))
       .mockImplementationOnce(() => new Promise<ChatCompletion>(() => {}))
     const runtime = makeRuntime(provider)
@@ -192,6 +194,77 @@ describe('MonitoringRuntime', () => {
     await expect(runtime.run({ agentId: 'agent', runId: 'timeout', messages: [], timeoutMs: 20 })).rejects.toThrow('timed out')
   })
 
+  it('forwards the no-retry request to the monitoring provider with a token budget', async () => {
+    const provider = vi.fn<AgentModelProvider['complete']>().mockRejectedValue(new Error('provider failed'))
+    const runtime = makeRuntime(provider)
+    runtime.registerAgent('agent', new Agent())
+    await expect(runtime.run({ agentId: 'agent', messages: [], maxRetries: 2, budget: { maxTotalTokens: 100 } }))
+      .rejects.toThrow('provider failed')
+    expect(provider).toHaveBeenCalledOnce()
+    expect(provider.mock.calls[0][0]).toMatchObject({ disableProviderRetries: true })
+  })
+
+  it('prevents SDK retries on a rate-limited token-budgeted run', async () => {
+    const fetch = vi.fn(async () => new globalThis.Response(JSON.stringify({ error: { message: 'rate limited' } }), {
+      status: 429, headers: { 'content-type': 'application/json' },
+    }))
+    const client = new OpenAI({ apiKey: 'test-key', fetch, maxRetries: 2 })
+    const runtime = new MonitoringRuntime(new OpenAIModelProvider(client))
+    runtime.registerAgent('agent', new Agent())
+    await expect(runtime.run({ agentId: 'agent', messages: [], maxRetries: 2, budget: { maxTotalTokens: 100 } })).rejects.toThrow()
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('sends the tool result and matching call id back through the SDK on the next turn', async () => {
+    const bodies: Array<Record<string, unknown>> = []
+    const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      if (bodies.length > 2) throw new Error('Unexpected extra request')
+      const message = bodies.length === 1
+        ? { role: 'assistant', content: null, reasoning_content: 'use the tool', tool_calls: [
+          { id: 'tool-call-1', type: 'function', function: { name: 'lookup', arguments: '{"key":"safe"}' } },
+        ] }
+        : { role: 'assistant', content: 'value:safe' }
+      return new globalThis.Response(JSON.stringify({
+        id: 'completion-id', object: 'chat.completion', created: 1, model: 'test-model',
+        choices: [{ index: 0, finish_reason: bodies.length === 1 ? 'tool_calls' : 'stop', message }],
+        usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    const client = new OpenAI({ apiKey: 'test-key', fetch, maxRetries: 2 })
+    const runtime = new MonitoringRuntime(new OpenAIModelProvider(client))
+    const lookup = vi.fn(({ key }) => `value:${key}`)
+    runtime.registerAgent('agent', new Agent({
+      model: 'test-model',
+      functions: [{
+        name: 'lookup',
+        descriptor: { name: 'lookup', description: 'Lookup', parameters: { key: { type: 'string', required: true, description: 'Key' } } },
+        func: lookup,
+      }],
+    }))
+
+    const result = await runtime.run({
+      agentId: 'agent', messages: [{ role: 'user', content: 'Look up safe' }],
+      budget: { maxTotalTokens: 100, maxToolCalls: 1 },
+    })
+
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(lookup).toHaveBeenCalledOnce()
+    expect(lookup).toHaveBeenCalledWith({ key: 'safe' })
+    expect(bodies[0]).toMatchObject({ model: 'test-model', tools: [{ function: { name: 'lookup' } }] })
+    expect(bodies[1]).toMatchObject({ messages: [
+      { role: 'system' },
+      { role: 'user', content: 'Look up safe' },
+      { role: 'assistant', content: null, reasoning_content: 'use the tool', tool_calls: [
+        { id: 'tool-call-1', type: 'function', function: { name: 'lookup', arguments: '{"key":"safe"}' } },
+      ] },
+      { role: 'tool', tool_call_id: 'tool-call-1', content: 'value:safe' },
+    ] })
+    expect(result.status).toBe('completed')
+    expect(result.messages.at(-1)?.content).toBe('value:safe')
+    expect(result.usage).toEqual({ input: 8, output: 4, total: 12 })
+  })
+
   it('propagates external cancellation while paused', async () => {
     let release!: (value: ChatCompletion) => void
     const provider = vi.fn<AgentModelProvider['complete']>()
@@ -216,7 +289,7 @@ describe('MonitoringRuntime', () => {
     }
     const provider = vi.fn<AgentModelProvider['complete']>()
       .mockResolvedValueOnce(completion('', { toolCalls: [{
-        id: 'transfer', type: 'function', index: 0, function: { name: 'transfer', arguments: '{}' },
+        id: 'transfer', type: 'function', function: { name: 'transfer', arguments: '{}' },
       }] }))
       .mockResolvedValueOnce(completion('specialist answer'))
     const runtime = makeRuntime(provider)
