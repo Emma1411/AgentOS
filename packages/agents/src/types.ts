@@ -2,7 +2,8 @@
  * Derived from pluralityai/agents src/types.ts.
  * Upstream commit: b3016b4b813d4336948b503bf8179635f75293c7.
  * Copyright 2024 Plurality AI; licensed under Apache-2.0.
- * Functional source is unchanged; this provenance header and lint suppression were added.
+ * AgentFunction's return type was extended to include Result, which the upstream
+ * core handles at runtime but the original declaration omitted.
  * Upstream: https://github.com/pluralityai/agents
  */
 /* eslint-disable @typescript-eslint/no-explicit-any -- Preserve upstream public types during the initial attributed import. */
@@ -33,7 +34,7 @@ export interface AgentFunction {
   /** The name of the function */
   name: string;
   /** The actual function to be executed */
-  func: (args: Record<string, any>) => string | Agent | Record<string, any>;
+  func: (args: Record<string, any>) => string | Agent | Result | Record<string, any>;
   /** The descriptor providing metadata about the function */
   descriptor: FunctionDescriptor;
 }
