@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { SqliteRunStore, serializeMemoryValue, validMemoryIdentifier, type ApprovalStatus, type StoredApprovalRequest, type StoredRun, type ToolDecision } from './run-store.js'
 import { PROVIDERS, isProviderId, listModels, providerForModel, publicProviders, validKey, type ModelProviderId } from './providers.js'
 import { SystemCredentialStore, type CredentialStore } from './credential-store.js'
+import { OrganizationService, handleOrganization } from './organization.js'
 
 const MAX_BODY_BYTES = 16_384
 const MAX_FINISHED_RUNS = 100
@@ -114,6 +115,7 @@ export function createMonitoringServer(
   options: { openAIConfig?: ConfigurableOpenAIProvider; store?: SqliteRunStore; modelFetch?: typeof fetch } = {},
 ) {
   const store = options.store ?? new SqliteRunStore()
+  const organization = new OrganizationService(store.connection)
   const runtime = providedRuntime ?? createRuntime(undefined, store)
   const config = options.openAIConfig ?? (runtime.provider instanceof ConfigurableOpenAIProvider ? runtime.provider : undefined)
   if (config && runtime.provider !== config) throw new Error('Le fournisseur configurable doit être celui du runtime.')
@@ -279,6 +281,12 @@ export function createMonitoringServer(
       response.writeHead(204).end()
       return
     }
+
+    if (await handleOrganization(request, response, url.pathname, organization, {
+      readJson,
+      send: sendJson,
+      statusOf: (agentId) => runtime.getAgent(agentId)?.status ?? 'idle',
+    })) return
 
     if (request.method === 'GET' && url.pathname === '/api/health') {
       sendJson(response, 200, { status: 'ok', provider: runtime.provider.name })
