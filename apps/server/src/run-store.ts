@@ -48,6 +48,8 @@ export interface StoredProviderSettings {
 export interface StoredTranscript {
   runId: string
   messages: unknown[]
+  complete: boolean
+  source: 'transcript'
 }
 
 export interface ObservedUsage {
@@ -87,11 +89,10 @@ export class SqliteRunStore implements AgentMemoryStore {
 
   saveCompletedRun(run: StoredRun, messages: unknown[]): void {
     if (run.status !== 'completed') throw new Error('Transcript requires a completed run')
-    const data = JSON.stringify({ runId: run.runId, messages })
-    if (Buffer.byteLength(data, 'utf8') > 2_000_000) throw new Error('Transcript too large')
+    const data = this.serializeTranscript(run.runId, messages, true)
     this.db.exec('BEGIN')
     try {
-      this.db.prepare('INSERT INTO run_transcripts (run_id, data) VALUES (?, ?)').run(run.runId, data)
+      this.writeTranscript(run.runId, data)
       this.saveRun(run)
       this.db.exec('COMMIT')
     } catch (error) {
@@ -102,7 +103,31 @@ export class SqliteRunStore implements AgentMemoryStore {
 
   getTranscript(runId: string): StoredTranscript | undefined {
     const row = this.db.prepare('SELECT data FROM run_transcripts WHERE run_id = ?').get(runId)
-    return row ? JSON.parse(String(row.data)) as StoredTranscript : undefined
+    if (!row) return undefined
+    const transcript = JSON.parse(String(row.data)) as { runId: string; messages: unknown[]; complete?: unknown }
+    return {
+      runId: transcript.runId,
+      messages: transcript.messages,
+      complete: transcript.complete !== false,
+      source: 'transcript',
+    }
+  }
+
+  savePartialTranscript(runId: string, messages: unknown[]): void {
+    this.writeTranscript(runId, this.serializeTranscript(runId, messages, false))
+  }
+
+  saveRunWithPartialTranscript(run: StoredRun, messages: unknown[]): void {
+    const data = this.serializeTranscript(run.runId, messages, false)
+    this.db.exec('BEGIN')
+    try {
+      this.saveRun(run)
+      this.writeTranscript(run.runId, data)
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
   }
 
   /** Stable creation order; changing a run's status does not move it to another page. */
@@ -181,11 +206,23 @@ export class SqliteRunStore implements AgentMemoryStore {
     try {
       this.saveRun(run)
       this.saveCheckpoint(run.runId, checkpoint)
+      this.savePartialTranscript(run.runId, checkpoint.messages)
       this.db.exec('COMMIT')
     } catch (error) {
       this.db.exec('ROLLBACK')
       throw error
     }
+  }
+
+  private serializeTranscript(runId: string, messages: unknown[], complete: boolean): string {
+    const data = JSON.stringify({ runId, messages, complete })
+    if (Buffer.byteLength(data, 'utf8') > 2_000_000) throw new Error('Transcript too large')
+    return data
+  }
+
+  private writeTranscript(runId: string, data: string): void {
+    this.db.prepare('INSERT INTO run_transcripts (run_id, data) VALUES (?, ?) ON CONFLICT(run_id) DO UPDATE SET data = excluded.data')
+      .run(runId, data)
   }
 
   appendEvent(event: MonitoringRuntimeEvent): void {

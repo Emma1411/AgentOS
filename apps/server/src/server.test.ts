@@ -47,8 +47,8 @@ describe('monitoring server', () => {
     expect(run.status).toBe(202)
     const { runId } = await run.json() as { runId: string }
     await vi.waitFor(async () => {
-      const events = await (await fetch(`${base}/api/events?runId=${runId}`)).json() as Array<{ type: string }>
-      expect(events.some((event) => event.type === 'run.completed')).toBe(true)
+        const events = await (await fetch(`${base}/api/events?runId=${runId}`)).json() as Array<{ type: string }>
+        expect(events.some((event) => event.type === 'run.completed')).toBe(true)
     })
   })
 
@@ -492,6 +492,14 @@ describe('persistance SQLite', () => {
           expect.objectContaining({ role: 'tool', content: 'tool output' }),
         ],
       })
+      expect(await (await fetch(`${base}/api/runs/${runId}/messages`)).json()).toEqual({
+        runId, source: 'transcript', complete: false,
+        messages: [
+          expect.objectContaining({ role: 'user', content: 'hello' }),
+          expect.objectContaining({ role: 'assistant', tool_calls: [expect.objectContaining({ id: 'tool-1' })] }),
+          expect.objectContaining({ role: 'tool', content: 'tool output' }),
+        ],
+      })
       expect(tool).toHaveBeenCalledOnce()
     } finally {
       server.closeAllConnections()
@@ -513,7 +521,99 @@ describe('persistance SQLite', () => {
     }
   })
 
-  it('conserve le statut même si l’historique ne peut pas être enregistré', async () => {
+  it('conserve un historique explicitement partiel après un redémarrage pendant un appel modèle', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-ia-interrupted-'))
+    const path = join(dir, 'runs.db')
+    const provider: AgentModelProvider = {
+      name: 'fake', complete: vi.fn(() => new Promise<never>(() => {})),
+    }
+    let store = new SqliteRunStore(path)
+    let runtime = new MonitoringRuntime(provider)
+    const agent = new Agent({ name: 'Pending agent' })
+    runtime.registerAgent('agent', agent)
+    let server = createMonitoringServer(runtime, { store })
+    const start = async () => {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    }
+    const close = async () => {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+    try {
+      let base = await start()
+      const { runId } = await (await fetch(`${base}/api/runs`, {
+        method: 'POST', body: JSON.stringify({ agentId: 'agent', prompt: 'in-flight request' }),
+      })).json() as { runId: string }
+      await vi.waitFor(() => expect(provider.complete).toHaveBeenCalledOnce())
+      const expected = {
+        runId, source: 'transcript', complete: false,
+        messages: [{ role: 'user', content: 'in-flight request' }],
+      }
+      expect(await (await fetch(`${base}/api/runs/${runId}/messages`)).json()).toEqual(expected)
+      await close()
+
+      store = new SqliteRunStore(path)
+      runtime = new MonitoringRuntime(provider)
+      runtime.registerAgent('agent', agent)
+      server = createMonitoringServer(runtime, { store })
+      base = await start()
+      expect(await (await fetch(`${base}/api/runs/${runId}`)).json()).toMatchObject({ status: 'failed' })
+      expect(await (await fetch(`${base}/api/runs/${runId}/messages`)).json()).toEqual(expected)
+    } finally {
+      if (server.listening) await close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('conserve un historique explicitement partiel après un redémarrage pendant un appel modèle', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-ia-interrupted-'))
+    const path = join(dir, 'runs.db')
+    const provider: AgentModelProvider = {
+      name: 'fake', complete: vi.fn(() => new Promise<never>(() => {})),
+    }
+    let store = new SqliteRunStore(path)
+    let runtime = new MonitoringRuntime(provider)
+    const agent = new Agent({ name: 'Pending agent' })
+    runtime.registerAgent('agent', agent)
+    let server = createMonitoringServer(runtime, { store })
+    const start = async () => {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    }
+    const close = async () => {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+      store.close()
+    }
+    try {
+      let base = await start()
+      const { runId } = await (await fetch(`${base}/api/runs`, {
+        method: 'POST', body: JSON.stringify({ agentId: 'agent', prompt: 'in-flight request' }),
+      })).json() as { runId: string }
+      await vi.waitFor(() => expect(provider.complete).toHaveBeenCalledOnce())
+      const expected = {
+        runId, source: 'transcript', complete: false,
+        messages: [{ role: 'user', content: 'in-flight request' }],
+      }
+      expect(await (await fetch(`${base}/api/runs/${runId}/messages`)).json()).toEqual(expected)
+      await close()
+
+      store = new SqliteRunStore(path)
+      runtime = new MonitoringRuntime(provider)
+      runtime.registerAgent('agent', agent)
+      server = createMonitoringServer(runtime, { store })
+      base = await start()
+      expect(await (await fetch(`${base}/api/runs/${runId}`)).json()).toMatchObject({ status: 'failed' })
+      expect(await (await fetch(`${base}/api/runs/${runId}/messages`)).json()).toEqual(expected)
+    } finally {
+      if (server.listening) await close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('conserve le dernier historique partiel si l’enregistrement final échoue', async () => {
     const store = new SqliteRunStore()
     const provider: AgentModelProvider = {
       name: 'fake', complete: vi.fn().mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'done' } }] }),
@@ -531,7 +631,13 @@ describe('persistance SQLite', () => {
         method: 'POST', body: JSON.stringify({ agentId: id, prompt: 'bonjour' }),
       })).json() as { runId: string }
       await vi.waitFor(() => expect(store.getRun(runId)).toMatchObject({ status: 'completed', output: 'done' }))
-      expect((await fetch(`${base}/api/runs/${runId}/messages`)).status).toBe(404)
+      expect(await (await fetch(`${base}/api/runs/${runId}/messages`)).json()).toEqual({
+        runId, source: 'transcript', complete: false,
+        messages: [
+          { role: 'user', content: 'bonjour' },
+          expect.objectContaining({ role: 'assistant', content: 'done' }),
+        ],
+      })
       expect(JSON.stringify(log.mock.calls)).not.toContain('détail confidentiel')
     } finally {
       log.mockRestore()
@@ -570,11 +676,6 @@ describe('persistance SQLite', () => {
     const complete = vi.fn<AgentModelProvider['complete']>()
       .mockResolvedValueOnce({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'lookup', arguments: '{}' } }] } }] } as never)
       .mockRejectedValueOnce(new Error('provider failed'))
-    let recoveredHistory: unknown
-    complete.mockImplementationOnce(async (request) => {
-      recoveredHistory = structuredClone(request.history)
-      return { choices: [{ message: { role: 'assistant', content: 'recovered' } }] } as never
-    })
     const provider: AgentModelProvider = { name: 'fake', complete }
     let store = new SqliteRunStore(path)
     let runtime = new MonitoringRuntime(provider)
@@ -594,7 +695,17 @@ describe('persistance SQLite', () => {
       const started = await fetch(`${base}/api/runs`, { method: 'POST', body: JSON.stringify({ agentId: 'tool-agent', prompt: 'hello', maxTurns: 4 }) })
       const { runId } = await started.json() as { runId: string }
       await vi.waitFor(async () => expect((await (await fetch(`${base}/api/runs/${runId}`)).json()).status).toBe('failed'))
-      expect((await fetch(`${base}/api/runs/${runId}/messages`)).status).toBe(404)
+      const partialHistory = {
+        runId,
+        source: 'transcript',
+        complete: false,
+        messages: [
+          expect.objectContaining({ role: 'user', content: 'hello' }),
+          expect.objectContaining({ role: 'assistant', tool_calls: [expect.objectContaining({ id: 'call-1' })] }),
+          expect.objectContaining({ role: 'tool', tool_call_id: 'call-1', content: 'lookup result' }),
+        ],
+      }
+      expect(await (await fetch(`${base}/api/runs/${runId}/messages`)).json()).toEqual(partialHistory)
       expect(tool).toHaveBeenCalledOnce()
       expect(store.getCheckpoint(runId)).toMatchObject({ agentId: 'tool-agent', maxTurns: 4, remainingTurns: 3 })
       const expectedCheckpoint = {
@@ -615,12 +726,12 @@ describe('persistance SQLite', () => {
       server = createMonitoringServer(runtime, { store })
       base = await start()
       expect(await (await fetch(`${base}/api/runs/${runId}/checkpoint-messages`)).json()).toEqual(expectedCheckpoint)
+      expect(await (await fetch(`${base}/api/runs/${runId}/messages`)).json()).toEqual(partialHistory)
       const recovered = await fetch(`${base}/api/runs/${runId}/recover`, { method: 'POST' })
       expect(recovered.status).toBe(409)
       expect(await recovered.text()).toContain('sécurité du checkpoint')
       expect(tool).toHaveBeenCalledOnce()
       expect(complete).toHaveBeenCalledTimes(2)
-      expect(recoveredHistory).toBeUndefined()
     } finally {
       if (server.listening) await close()
       rmSync(dir, { recursive: true, force: true })
@@ -918,6 +1029,8 @@ describe('persistance SQLite', () => {
       expect(await (await fetch(`${base}/api/runs/${runId}`)).json()).toEqual({ runId, status: 'completed', output: 'résultat enregistré' })
       expect(await (await fetch(`${base}/api/runs/${runId}/messages`)).json()).toEqual({
         runId,
+        source: 'transcript',
+        complete: true,
         messages: [
           { role: 'user', content: 'bonjour' },
           expect.objectContaining({ role: 'assistant', content: 'résultat enregistré' }),

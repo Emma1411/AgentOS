@@ -153,6 +153,7 @@ export function createMonitoringServer(
     if (!serverClosed) {
       try {
         if (result.status === 'completed' && messages) store.saveCompletedRun(result, messages)
+        else if (messages) store.saveRunWithPartialTranscript(result, messages)
         else store.saveRun(result)
       } catch {
         console.error('Historique ou résultat non enregistré.')
@@ -162,21 +163,30 @@ export function createMonitoringServer(
     }
   }
 
-  const launch = (runId: string, runOptions: Omit<AgentRunOptions, 'runId' | 'onCheckpoint'>): void => {
+  const launch = (runId: string, runOptions: Omit<AgentRunOptions, 'runId' | 'onCheckpoint' | 'onHistory'>): void => {
     results.set(runId, { runId, status: 'running' })
     config?.beginRun()
+    let historyAvailable = true
     void runtime.run({
       ...runOptions,
       runId,
       onBeforeModelRequest: () => store.markCheckpointUnsafe(runId),
       onBeforeToolCall: () => store.markCheckpointUnsafe(runId),
+      onHistory: (messages) => {
+        if (!historyAvailable) return
+        try { store.savePartialTranscript(runId, messages) }
+        catch {
+          historyAvailable = false
+          console.error('Historique partiel non enregistré.')
+        }
+      },
       onCheckpoint: (checkpoint) => store.saveCheckpoint(runId, checkpoint),
     }).then((result) => {
       const last: unknown = result.messages.at(-1)
       const output = result.status === 'completed' && isRecord(last) && last.role === 'assistant' && typeof last.content === 'string' && (!Array.isArray(last.tool_calls) || last.tool_calls.length === 0)
         ? last.content : undefined
       finish({ runId, status: result.status, ...(output === undefined ? {} : { output }) },
-        result.status === 'completed' ? [...runOptions.messages, ...result.messages] : undefined)
+        [...runOptions.messages, ...result.messages])
     }, (error: unknown) => {
       finish({
         runId,
@@ -431,18 +441,19 @@ export function createMonitoringServer(
         return
       }
       const runId = crypto.randomUUID()
+      const messages: AgentRunOptions['messages'] = [{ role: 'user', content: prompt.trim() }]
       const boundedMaxTurns = typeof maxTurns === 'number' && Number.isFinite(maxTurns)
         ? Math.min(Math.max(1, Math.floor(maxTurns)), 12)
         : 8
       try {
-        store.saveRun({ runId, status: 'running' })
+        store.saveRunWithPartialTranscript({ runId, status: 'running' }, messages)
       } catch {
         sendJson(response, 503, { error: 'Enregistrement de l’exécution impossible.' })
         return
       }
       launch(runId, {
         agentId,
-        messages: [{ role: 'user', content: prompt.trim() }],
+        messages,
         maxTurns: boundedMaxTurns,
         ...(budget ? { budget } : {}),
       })

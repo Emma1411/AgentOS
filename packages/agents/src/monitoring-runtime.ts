@@ -138,6 +138,7 @@ export interface AgentRunOptions {
   signal?: AbortSignal
   onBeforeModelRequest?: () => void | Promise<void>
   onBeforeToolCall?: () => void | Promise<void>
+  onHistory?: (messages: RuntimeMessage[]) => void | Promise<void>
   onCheckpoint?: (checkpoint: AgentRunCheckpoint) => void | Promise<void>
 }
 
@@ -328,6 +329,7 @@ export class MonitoringRuntime {
         signal: options.signal,
         onBeforeModelRequest: options.onBeforeModelRequest,
         onBeforeToolCall: options.onBeforeToolCall,
+        onHistory: options.onHistory,
         onCheckpoint: options.onCheckpoint && ((checkpoint) => {
           this.setActiveAgent(control, checkpoint.agent)
           return options.onCheckpoint!({
