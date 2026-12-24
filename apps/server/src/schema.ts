@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
-const CURRENT_SCHEMA_VERSION = 7;
+const CURRENT_SCHEMA_VERSION = 8;
 
 // The first migration also adopts the unversioned schemas produced by earlier releases.
 const MIGRATIONS = [
@@ -142,6 +142,14 @@ const MIGRATIONS = [
       data TEXT NOT NULL, FOREIGN KEY (team_id, workspace_id) REFERENCES org_units(id, workspace_id)
     );
     CREATE TABLE discussions (
+      id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), data TEXT NOT NULL
+    );
+  `,
+  `
+    CREATE TABLE scenarios (
+      id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), data TEXT NOT NULL
+    );
+    CREATE TABLE evaluations (
       id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), data TEXT NOT NULL
     );
   `,
