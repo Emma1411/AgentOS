@@ -16,6 +16,39 @@ const dropV4 =
   "DROP TABLE twin_items; DROP TABLE alerts; DROP TABLE watches; DROP TABLE monitoring_settings; DROP TABLE agent_versions; DROP TABLE scenarios; DROP TABLE evaluations; DROP TABLE shared_memory; DROP TABLE discussions; DROP TABLE proposals; DROP TABLE conversations; DROP TABLE missions; DROP TABLE agent_profiles; DROP TABLE org_units; DROP TABLE workspaces;";
 
 describe("SQLite schema migrations", () => {
+  it("rejects an incomplete versioned schema and rolls back pending migrations", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      migrateSchema(db);
+      db.exec(`PRAGMA foreign_keys = OFF;
+        DROP TABLE twin_items;
+        DROP TABLE org_units;
+        CREATE TABLE organizations (id TEXT PRIMARY KEY);
+        INSERT INTO organizations VALUES ('preserved');
+        PRAGMA user_version = 10;`);
+      expect(() => migrateSchema(db)).toThrow("Schéma SQLite incompatible : table org_units absente.");
+      expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(10);
+      expect(db.prepare("SELECT id FROM organizations").get()?.id).toBe("preserved");
+      expect(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'twin_items'").get()).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects missing organization columns and integrity triggers", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      migrateSchema(db);
+      db.exec("DROP TRIGGER org_units_validate_insert");
+      expect(() => migrateSchema(db)).toThrow("trigger org_units_validate_insert absent");
+      db.exec("PRAGMA foreign_keys = OFF; DROP TABLE org_units; CREATE TABLE org_units (id TEXT PRIMARY KEY)");
+      expect(() => migrateSchema(db)).toThrow("colonnes de org_units manquantes");
+      expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(11);
+    } finally {
+      db.close();
+    }
+  });
+
   it("adopts an actual unversioned runs/events database and preserves its data", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-ia-schema-"));
     const path = join(dir, "legacy.db");

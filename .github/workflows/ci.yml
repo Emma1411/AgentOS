@@ -15,10 +15,19 @@ concurrency:
 jobs:
   quality:
     name: Qualité, tests et dépendances
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        node: ['22.13.0', '22']
+        include:
+          - os: ubuntu-latest
+            node: '22.13.0'
+          - os: ubuntu-latest
+            node: '22'
+          - os: windows-latest
+            node: '22'
+          - os: macos-latest
+            node: '22'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -33,10 +42,23 @@ jobs:
       - name: Audit des dépendances
         run: npm audit --audit-level=high
 
+  browser:
+    name: Parcours navigateur isolé
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e --workspace @agent-ia/dashboard
+
   gate:
     name: Verdict global
     if: always()
-    needs: [quality]
+    needs: [quality, browser]
     runs-on: ubuntu-latest
     steps:
       - name: Bloquer si un contrôle échoue ou est ignoré

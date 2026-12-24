@@ -1947,6 +1947,7 @@ function openEventStream(
   response.setHeader("connection", "keep-alive");
   response.setHeader("x-accel-buffering", "no");
   response.writeHead(200);
+  response.write(": connected\n\n");
   for (const event of store.list({ limit: 100 }).reverse()) {
     response.write(
       `id: ${event.id}\nevent: runtime\ndata: ${JSON.stringify(safeEvent(event))}\n\n`,
