@@ -50,6 +50,7 @@ import { SimulationService, handleSimulation } from "./simulation.js";
 import { EvolutionService, handleEvolution } from "./evolution.js";
 import { MonitoringService, handleMonitoring } from "./monitoring.js";
 import { handleSetup } from "./setup.js";
+import { TwinService, handleTwin } from "./twin.js";
 
 const MAX_BODY_BYTES = 16_384;
 const MAX_FINISHED_RUNS = 100;
@@ -257,6 +258,11 @@ export function createMonitoringServer(
     end: () => config?.endRun(),
   });
   const monitoring = new MonitoringService(store, runtime, missions, {
+    ready: () => !config || config.configured,
+    begin: () => config?.beginRun(),
+    end: () => config?.endRun(),
+  });
+  const twin = new TwinService(store, runtime, missions, chat, monitoring, collective, {
     ready: () => !config || config.configured,
     begin: () => config?.beginRun(),
     end: () => config?.endRun(),
@@ -560,6 +566,7 @@ export function createMonitoringServer(
       return;
     }
 
+    if (await handleTwin(request, response, url, twin, { readJson, send: sendJson })) return;
     if (await handleMonitoring(request, response, url.pathname, monitoring, { readJson, send: sendJson })) return;
     if (await handleEvolution(request, response, url.pathname, evolution, { readJson, send: sendJson })) return;
     if (await handleSimulation(request, response, url.pathname, simulation, { readJson, send: sendJson })) return;

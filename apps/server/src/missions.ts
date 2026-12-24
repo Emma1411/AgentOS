@@ -36,7 +36,7 @@ export interface Mission {
 }
 
 export class MissionError extends Error {
-  constructor(readonly status: 400 | 404 | 409 | 503, message: string) { super(message) }
+  constructor(readonly status: 400 | 403 | 404 | 409 | 503, message: string) { super(message) }
 }
 
 export interface MissionHooks {
