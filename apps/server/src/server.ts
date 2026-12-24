@@ -44,6 +44,7 @@ import {
 } from "./credential-store.js";
 import { OrganizationService, handleOrganization } from "./organization.js";
 import { MissionService, handleMissions } from "./missions.js";
+import { ChatService, handleChat } from "./chat.js";
 
 const MAX_BODY_BYTES = 16_384;
 const MAX_FINISHED_RUNS = 100;
@@ -226,6 +227,11 @@ export function createMonitoringServer(
   let serverClosed = false;
   store.markInterrupted();
   const missions = new MissionService(store, runtime, {
+    ready: () => !config || config.configured,
+    begin: () => config?.beginRun(),
+    end: () => config?.endRun(),
+  });
+  const chat = new ChatService(store, runtime, missions, {
     ready: () => !config || config.configured,
     begin: () => config?.beginRun(),
     end: () => config?.endRun(),
@@ -529,6 +535,7 @@ export function createMonitoringServer(
       return;
     }
 
+    if (await handleChat(request, response, url.pathname, chat, { readJson, send: sendJson })) return;
     if (await handleMissions(request, response, url.pathname, missions, { readJson, send: sendJson })) return;
 
     if (
