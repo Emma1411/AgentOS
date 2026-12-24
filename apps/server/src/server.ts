@@ -48,6 +48,7 @@ import { ChatService, handleChat } from "./chat.js";
 import { CollectiveService, handleCollective } from "./collective.js";
 import { SimulationService, handleSimulation } from "./simulation.js";
 import { EvolutionService, handleEvolution } from "./evolution.js";
+import { MonitoringService, handleMonitoring } from "./monitoring.js";
 
 const MAX_BODY_BYTES = 16_384;
 const MAX_FINISHED_RUNS = 100;
@@ -250,6 +251,11 @@ export function createMonitoringServer(
     end: () => config?.endRun(),
   });
   const evolution = new EvolutionService(store, runtime, missions, simulation, {
+    ready: () => !config || config.configured,
+    begin: () => config?.beginRun(),
+    end: () => config?.endRun(),
+  });
+  const monitoring = new MonitoringService(store, runtime, missions, {
     ready: () => !config || config.configured,
     begin: () => config?.beginRun(),
     end: () => config?.endRun(),
@@ -553,6 +559,7 @@ export function createMonitoringServer(
       return;
     }
 
+    if (await handleMonitoring(request, response, url.pathname, monitoring, { readJson, send: sendJson })) return;
     if (await handleEvolution(request, response, url.pathname, evolution, { readJson, send: sendJson })) return;
     if (await handleSimulation(request, response, url.pathname, simulation, { readJson, send: sendJson })) return;
     if (await handleCollective(request, response, url, collective, { readJson, send: sendJson })) return;
@@ -1636,7 +1643,9 @@ export function createMonitoringServer(
 
     sendJson(response, 404, { error: "Route introuvable." });
   });
+  monitoring.startScheduler();
   server.once("close", () => {
+    monitoring.stopScheduler();
     serverClosed = true;
     unsubscribe();
     for (const [approvalId, waiter] of approvalWaiters) {
