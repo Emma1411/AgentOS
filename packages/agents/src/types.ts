@@ -17,14 +17,17 @@ export interface FunctionDescriptor {
   /** A brief description of what the function does */
   description: string;
   /** An object describing the parameters of the function */
-  parameters: Record<string, {
-    /** The data type of the parameter */
-    type: string;
-    /** Whether the parameter is required or optional */
-    required: boolean;
-    /** A brief description of the parameter */
-    description: string
-  }>;
+  parameters: Record<
+    string,
+    {
+      /** The data type of the parameter */
+      type: string;
+      /** Whether the parameter is required or optional */
+      required: boolean;
+      /** A brief description of the parameter */
+      description: string;
+    }
+  >;
 }
 
 /**
@@ -34,7 +37,14 @@ export interface AgentFunction {
   /** The name of the function */
   name: string;
   /** The actual function to be executed */
-  func: (args: Record<string, any>) => string | Agent | Result | Record<string, any> | Promise<string | Agent | Result | Record<string, any>>;
+  func: (
+    args: Record<string, any>,
+  ) =>
+    | string
+    | Agent
+    | Result
+    | Record<string, any>
+    | Promise<string | Agent | Result | Record<string, any>>;
   /** The descriptor providing metadata about the function */
   descriptor: FunctionDescriptor;
 }
@@ -57,12 +67,15 @@ export class Agent {
   parallel_tool_calls: boolean;
 
   constructor(params: Partial<Agent> = {}) {
-    this.name = params.name || 'Agent';
-    this.model = params.model || 'gpt-4o';
-    this.instructions = params.instructions || 'You are a helpful agent.';
+    this.name = params.name || "Agent";
+    this.model = params.model || "gpt-4o";
+    this.instructions = params.instructions || "You are a helpful agent.";
     this.functions = params.functions || [];
     this.tool_choice = params.tool_choice;
-    this.parallel_tool_calls = params.parallel_tool_calls !== undefined ? params.parallel_tool_calls : true;
+    this.parallel_tool_calls =
+      params.parallel_tool_calls !== undefined
+        ? params.parallel_tool_calls
+        : true;
   }
 }
 
@@ -96,7 +109,7 @@ export class Result {
   context_variables: Record<string, any>;
 
   constructor(params: Partial<Result> = {}) {
-    this.value = params.value || '';
+    this.value = params.value || "";
     this.agent = params.agent;
     this.context_variables = params.context_variables || {};
   }
@@ -112,7 +125,7 @@ export class ToolFunction {
   name: string;
 
   constructor(params: Partial<ToolFunction> = {}) {
-    this.arguments = params.arguments || '';
-    this.name = params.name || '';
+    this.arguments = params.arguments || "";
+    this.name = params.name || "";
   }
 }

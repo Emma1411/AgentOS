@@ -82,7 +82,6 @@ export default function App() {
   const [name, setName] = useState('')
   const [instructions, setInstructions] = useState('')
   const [model, setModel] = useState('')
-  const [agentProvider, setAgentProvider] = useState<ProviderId | ''>('')
   const [agentId, setAgentId] = useState('')
   const [prompt, setPrompt] = useState('')
   const [maxTurns, setMaxTurns] = useState('8')
@@ -147,13 +146,15 @@ export default function App() {
         const value = await request(`/api/runs/${encodeURIComponent(runId)}`)
         if (isRecord(value) && typeof value.status === 'string') {
           if (['completed', 'failed', 'stopped'].includes(value.status)) {
-            setRunResults((current) => ({ ...current, [runId]: {
-              status: value.status as RunStatus,
-              agentId: runAgentId,
-              ...(typeof value.output === 'string' ? { output: value.output } : {}),
-              ...(typeof value.error === 'string' ? { error: value.error } : {}),
-              ...(value.limit === 'turns' || value.limit === 'tokens' || value.limit === 'duration' || value.limit === 'toolCalls' || value.limit === 'handoffs' ? { limit: value.limit } : {}),
-            } }))
+            setRunResults((current) => ({
+              ...current, [runId]: {
+                status: value.status as RunStatus,
+                agentId: runAgentId,
+                ...(typeof value.output === 'string' ? { output: value.output } : {}),
+                ...(typeof value.error === 'string' ? { error: value.error } : {}),
+                ...(value.limit === 'turns' || value.limit === 'tokens' || value.limit === 'duration' || value.limit === 'toolCalls' || value.limit === 'handoffs' ? { limit: value.limit } : {}),
+              }
+            }))
             return
           }
         }
@@ -187,7 +188,7 @@ export default function App() {
     if (!name.trim() || !instructions.trim() || creating) return
     setCreating(true); setError(''); setNotice('')
     try {
-      const agent = parseAgent(await request('/api/agents', post({ name: name.trim(), instructions: instructions.trim(), ...(model.trim() ? { model: model.trim() } : {}), ...(agentProvider ? { provider: agentProvider } : {}) })))
+      const agent = parseAgent(await request('/api/agents', post({ name: name.trim(), instructions: instructions.trim(), ...(model.trim() ? { model: model.trim() } : {}) })))
       setAgents((current) => [...current.filter((item) => item.id !== agent.id), agent])
       setAgentId(agent.id); setName(''); setInstructions(''); setModel('')
       setNotice('Agent créé.')
@@ -258,8 +259,7 @@ export default function App() {
             <h3>Créer un agent</h3>
             <label>Nom<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required /></label>
             <label>Instructions<textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} maxLength={8000} required rows={3} /></label>
-            <label>Fournisseur de l’agent<select aria-label="Fournisseur de l’agent" value={agentProvider} onChange={(event) => setAgentProvider(event.target.value as ProviderId | '')}><option value="">Fournisseur par défaut</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option></select></label>
-            <label>Modèle <span className="optional">(facultatif)</span><input value={model} onChange={(e) => setModel(e.target.value)} maxLength={120} placeholder="Modèle par défaut du serveur" /></label>
+            <label>Modèle de l’agent <span className="optional">(facultatif ; deepseek-* utilise DeepSeek)</span><input aria-label="Modèle de l’agent" value={model} onChange={(e) => setModel(e.target.value)} maxLength={120} placeholder="Modèle par défaut du serveur" /></label>
             <button type="submit" disabled={creating || agentsLoading}>Créer l’agent</button>
           </form>
         </section>
