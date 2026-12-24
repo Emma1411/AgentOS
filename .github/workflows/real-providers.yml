@@ -1,0 +1,44 @@
+name: Fournisseurs réels (manuel)
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: Fournisseur à tester (appels facturés)
+        type: choice
+        options: [deepseek, openai]
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  tool-loop:
+    name: Boucle d'outil réelle
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: real-providers
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build --workspace @agent-ia/agents
+      - name: Masquer les clés des fournisseurs
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if [ -n "$OPENAI_API_KEY" ]; then echo "::add-mask::$OPENAI_API_KEY"; fi
+          if [ -n "$DEEPSEEK_API_KEY" ]; then echo "::add-mask::$DEEPSEEK_API_KEY"; fi
+      - run: npx vitest run src/real-providers.test.ts
+        working-directory: apps/server
+        env:
+          AGENT_IA_REAL_PROVIDER: ${{ inputs.provider }}
+          OPENAI_API_KEY: ${{ inputs.provider == 'openai' && secrets.OPENAI_API_KEY || '' }}
+          DEEPSEEK_API_KEY: ${{ inputs.provider == 'deepseek' && secrets.DEEPSEEK_API_KEY || '' }}

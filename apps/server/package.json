@@ -10,6 +10,7 @@
     "lint": "eslint src",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage --coverage.include=src/**/*.{ts,tsx} --coverage.thresholds.lines=72 --coverage.thresholds.branches=62 --coverage.thresholds.functions=78",
     "db:repair": "tsx src/repair-db.ts"
   },
   "dependencies": {
@@ -18,6 +19,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^4.1.12",
     "tsx": "^4.23.16"
   }
 }

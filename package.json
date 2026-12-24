@@ -14,6 +14,9 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "pretest": "npm run build --workspace @agent-ia/agents",
     "test": "npm run test --workspaces --if-present",
+    "pretest:coverage": "npm run build --workspace @agent-ia/agents",
+    "test:coverage": "npm run test:coverage --workspaces --if-present",
+    "smoke": "node scripts/smoke.mjs",
     "check": "npm run lint && npm run typecheck && npm test && npm run build"
   },
   "engines": {

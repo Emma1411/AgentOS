@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "typecheck": "tsc -b --pretty",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage --coverage.include=src/**/*.{ts,tsx} --coverage.thresholds.lines=85 --coverage.thresholds.branches=78 --coverage.thresholds.functions=80",
     "pretest:e2e": "npm run build --workspace @agent-ia/agents",
     "test:e2e": "playwright test --config ../../playwright.config.ts"
   },
@@ -24,6 +25,7 @@
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.7",
     "@vitejs/plugin-react": "^4.6.0",
+    "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^9.30.0",
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-refresh": "^0.4.20",
