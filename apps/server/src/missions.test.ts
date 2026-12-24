@@ -15,11 +15,13 @@ const plan = JSON.stringify({ tasks: [
 /** Faux modèle : aucun appel réseau. */
 function setup(failing?: string) {
   store = new SqliteRunStore()
+  const prompts: string[] = []
   const provider: AgentModelProvider = {
     name: 'fake',
     complete: async ({ agent, history }) => {
       if (agent.name === failing) throw new Error('panne')
       const prompt = String(history[0]?.content)
+      prompts.push(prompt)
       const content = prompt.startsWith('Découpe') ? plan : `ok ${agent.name}`
       return {
         choices: [{ message: { role: 'assistant', content } }],
@@ -35,7 +37,7 @@ function setup(failing?: string) {
     runtime.registerAgent(name, new Agent({ name }))
     organization.saveProfile(id, name, { role: name })
   }
-  return { workspaceId: id, service: new MissionService(store, runtime) }
+  return { workspaceId: id, service: new MissionService(store, runtime), prompts }
 }
 
 async function runMission(failing?: string, budget?: object) {
@@ -52,6 +54,14 @@ describe('missions', () => {
     expect(mission.status).toBe('completed')
     expect(mission.result).toBe('ok ceo')
     expect(mission.consumption.tokens).toBe(40)
+  })
+
+  it('demande une synthèse sans nouvelle approbation', async () => {
+    const { workspaceId, service, prompts } = setup()
+    const { id } = service.create(workspaceId, { objective: 'livrer', coordinatorId: 'ceo' })
+    service.start(workspaceId, id)
+    await service.wait(id)
+    expect(prompts.at(-1)).toContain('La mission est déjà approuvée et terminée : ne demande aucune approbation ni confirmation.')
   })
 
   it('signale un échec partiel', async () => {

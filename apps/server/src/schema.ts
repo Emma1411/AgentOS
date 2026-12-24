@@ -1,6 +1,7 @@
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 
 const CURRENT_SCHEMA_VERSION = 11;
+const REPAIR_HINT = " Lancez « npm run db:repair --workspace @agent-ia/server » (une sauvegarde est créée).";
 
 // The first migration also adopts the unversioned schemas produced by earlier releases.
 const MIGRATIONS = [
@@ -266,7 +267,7 @@ function validateOrganizationSchema(db: DatabaseSync): void {
   };
   for (const [table, required] of Object.entries(tables)) {
     const object = db.prepare("SELECT type FROM sqlite_schema WHERE name = ?").get(table);
-    if (object?.type !== "table") throw new Error(`Schéma SQLite incompatible : table ${table} absente.`);
+    if (object?.type !== "table") throw new Error(`Schéma SQLite incompatible : table ${table} absente.${REPAIR_HINT}`);
     // The table names are constants above and never come from an API request.
     const columns = db.prepare(`PRAGMA table_info('${table}')`).all().map((column) => column.name);
     if (required.some((name) => !columns.includes(name))) {
@@ -284,7 +285,107 @@ function validateOrganizationSchema(db: DatabaseSync): void {
   };
   const find = db.prepare("SELECT tbl_name FROM sqlite_schema WHERE type = 'trigger' AND name = ?");
   for (const [name, table] of Object.entries(triggers)) {
-    if (find.get(name)?.tbl_name !== table) throw new Error(`Schéma SQLite incompatible : trigger ${name} absent.`);
+    if (find.get(name)?.tbl_name !== table) throw new Error(`Schéma SQLite incompatible : trigger ${name} absent.${REPAIR_HINT}`);
+  }
+}
+
+type SchemaObject = { type: string; name: string; sql: string };
+
+function schemaObjects(db: DatabaseSync): SchemaObject[] {
+  return db.prepare("SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").all() as SchemaObject[];
+}
+
+function referenceObjects(): SchemaObject[] {
+  const reference = new DatabaseSync(":memory:");
+  try {
+    for (const migration of MIGRATIONS) reference.exec(migration);
+    return schemaObjects(reference);
+  } finally {
+    reference.close();
+  }
+}
+
+const EXPECTED_OBJECTS = referenceObjects();
+
+/** Objets attendus par les migrations et absents, tables avant index et triggers. */
+function missingObjects(db: DatabaseSync): SchemaObject[] {
+  const present = new Map(schemaObjects(db).map((object) => [object.name, object.type]));
+  const order = ["table", "index", "trigger"];
+  return EXPECTED_OBJECTS.filter((object) => {
+    const type = present.get(object.name);
+    if (type !== undefined && type !== object.type) {
+      throw new Error(`Schéma SQLite incompatible : ${object.name} est un objet de type ${type}.`);
+    }
+    return type === undefined;
+  }).sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
+}
+
+/** Archive l'ancien modèle vide sans supprimer ni réinterpréter ses données. */
+function migrateEmptyLegacyOrganization(db: DatabaseSync): void {
+  const expected: Record<string, string[]> = {
+    agent_profiles: ["workspace_id", "id", "name", "status"],
+    organizations: ["workspace_id", "id", "name", "parent_id"],
+    departments: ["workspace_id", "id", "organization_id", "name", "parent_id"],
+    teams: ["workspace_id", "id", "organization_id", "department_id", "name", "leader_id"],
+    team_memberships: ["workspace_id", "team_id", "agent_id"],
+  };
+  for (const [table, columns] of Object.entries(expected)) {
+    const object = db.prepare("SELECT type FROM sqlite_schema WHERE name = ?").get(table);
+    const actual = db.prepare(`PRAGMA table_info('${table}')`).all().map((column) => column.name);
+    if (object?.type !== "table" || JSON.stringify(actual) !== JSON.stringify(columns)) {
+      throw new Error(`Migration historique impossible : structure inattendue pour ${table}.`);
+    }
+    if (Number(db.prepare(`SELECT count(*) AS n FROM "${table}"`).get()?.n) !== 0) {
+      throw new Error(`Migration historique impossible : la table ${table} contient des données à migrer manuellement.`);
+    }
+  }
+  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'legacy_agent_profiles'").get()) {
+    throw new Error("Migration historique impossible : legacy_agent_profiles existe déjà.");
+  }
+  db.exec("ALTER TABLE agent_profiles RENAME TO legacy_agent_profiles");
+}
+
+/** Recrée les objets manquants ; la migration historique exige une option explicite. */
+export function repairSchema(db: DatabaseSync, options: { migrateEmptyLegacy?: boolean } = {}): string[] {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
+    if (!Number.isInteger(version) || version < 1 || version > CURRENT_SCHEMA_VERSION) {
+      throw new Error(`Version de schéma non réparable : ${version}`);
+    }
+    if (options.migrateEmptyLegacy) migrateEmptyLegacyOrganization(db);
+    const missing = missingObjects(db);
+    for (const object of missing) db.exec(object.sql);
+    validateBaseline(db);
+    validateOrganizationSchema(db);
+    const reference = new DatabaseSync(":memory:");
+    try {
+      for (const migration of MIGRATIONS) reference.exec(migration);
+      for (const { name } of EXPECTED_OBJECTS.filter((object) => object.type === "table")) {
+        const pragma = `PRAGMA table_info('${name.replaceAll("'", "''")}')`;
+        const actual = db.prepare(pragma).all();
+        const expected = reference.prepare(pragma).all();
+        if (actual.length !== expected.length || expected.some((column, index) => {
+          const found = actual[index];
+          return found.name !== column.name || found.type !== column.type ||
+            found.pk !== column.pk || found.dflt_value !== column.dflt_value ||
+            (found.notnull !== column.notnull && !(column.pk && found.notnull === 1));
+        })) {
+          throw new Error(`Schéma SQLite incompatible : colonnes de ${name} différentes. Réparation automatique impossible.`);
+        }
+      }
+    } finally {
+      reference.close();
+    }
+    if (db.prepare("PRAGMA foreign_key_check").get()) {
+      throw new Error("Schéma SQLite incompatible : références de clés étrangères invalides. Réparation automatique impossible.");
+    }
+    db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION}`);
+    db.exec("COMMIT");
+    return missing.map((object) => object.name);
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
   }
 }
 
@@ -333,6 +434,10 @@ export function migrateSchema(db: DatabaseSync): void {
       db.exec(`PRAGMA user_version = ${next}`);
     }
     validateOrganizationSchema(db);
+    const missing = missingObjects(db).map((object) => object.name);
+    if (missing.length) {
+      throw new Error(`Schéma SQLite incompatible : ${missing.join(", ")} absent(s).${REPAIR_HINT}`);
+    }
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");

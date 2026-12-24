@@ -49,6 +49,19 @@ describe("SQLite schema migrations", () => {
     }
   });
 
+  it("rejects missing non-organization objects without implicitly recreating them", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      migrateSchema(db);
+      db.exec("DROP TABLE missions");
+      expect(() => migrateSchema(db)).toThrow(/missions absent\(s\).*db:repair/);
+      expect(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'missions'").get()).toBeUndefined();
+      expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(11);
+    } finally {
+      db.close();
+    }
+  });
+
   it("adopts an actual unversioned runs/events database and preserves its data", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-ia-schema-"));
     const path = join(dir, "legacy.db");

@@ -51,6 +51,7 @@ import { EvolutionService, handleEvolution } from "./evolution.js";
 import { MonitoringService, handleMonitoring } from "./monitoring.js";
 import { handleSetup } from "./setup.js";
 import { TwinService, handleTwin } from "./twin.js";
+import { avatarUrl, isAvatar } from "./avatar.js";
 
 const MAX_BODY_BYTES = 16_384;
 const MAX_FINISHED_RUNS = 100;
@@ -824,12 +825,14 @@ export function createMonitoringServer(
     }
 
     if (request.method === "GET" && url.pathname === "/api/agents") {
+      const avatars = new Map(store.listAgents().map((saved) => [saved.id, saved.avatar]));
       sendJson(
         response,
         200,
         runtime.listAgents().map(({ id, agent, status, updatedAt }) => ({
           id,
           name: agent.name,
+          avatarUrl: avatarUrl(isAvatar(avatars.get(id)) ? avatars.get(id)! : id),
           model: agent.model,
           provider:
             (agent as Agent & { providerId?: ModelProviderId }).providerId ??
@@ -1150,7 +1153,7 @@ export function createMonitoringServer(
     if (request.method === "POST" && url.pathname === "/api/agents") {
       const body = await readJson(request, response);
       if (!body) return;
-      const { name, instructions, model, provider } = body;
+      const { name, instructions, model, provider, avatar } = body;
       if (
         typeof name !== "string" ||
         name.trim().length < 1 ||
@@ -1183,6 +1186,12 @@ export function createMonitoringServer(
         sendJson(response, 400, { error: "Le fournisseur est invalide." });
         return;
       }
+      if (avatar !== undefined && !isAvatar(avatar)) {
+        sendJson(response, 400, {
+          error: "L’avatar est une graine (lettres, chiffres, - ou _) ou un numéro de 1 à 59.",
+        });
+        return;
+      }
       const id = crypto.randomUUID();
       const selectedProvider =
         provider ??
@@ -1211,6 +1220,7 @@ export function createMonitoringServer(
           name: agent.name,
           instructions: instructions.trim(),
           model: agent.model,
+          ...(avatar === undefined ? {} : { avatar }),
           ...(isProviderId(selectedProvider)
             ? { provider: selectedProvider }
             : {}),
@@ -1225,6 +1235,7 @@ export function createMonitoringServer(
       sendJson(response, 201, {
         id: entry.id,
         name: entry.agent.name,
+        avatarUrl: avatarUrl(avatar ?? id),
         model: entry.agent.model,
         provider: selectedProvider,
         status: entry.status,
