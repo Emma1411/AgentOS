@@ -2,7 +2,7 @@
 
 ## Contrôles de chaque changement
 
-Le workflow CI exécute les contrôles existants (lint, typage, tests Vitest, build et audit npm) sous Linux, Windows et macOS. Le parcours navigateur Playwright utilise Chromium, un serveur local et une base SQLite temporaires, ainsi qu'un fournisseur fictif. Il ne nécessite aucune clé API. Le test d'intégration HTTP couvre création d'équipe, proposition, approbation, exécution et conservation des données après redémarrage.
+Le workflow CI exécute les contrôles existants (lint, typage, tests Vitest, build et audit npm) sous Linux et Windows. La matrice Linux vérifie Node.js 22 et 22.13.0 ; Windows vérifie Node.js 22. Le parcours navigateur Playwright utilise Chromium, un serveur local et une base SQLite temporaires, ainsi qu'un fournisseur fictif. Il ne nécessite aucune clé API. Le test d'intégration HTTP couvre création d'équipe, proposition, approbation, exécution et conservation des données après redémarrage.
 
 Le job « Verdict global » échoue si un des jobs dont il dépend échoue, est annulé ou ignoré. Pour bloquer réellement la fusion, configurer ce verdict comme contrôle obligatoire dans les règles GitHub de la branche. CodeQL étant exécuté dans un workflow séparé, ses contrôles doivent être rendus obligatoires séparément. Ne pas exposer de secrets aux workflows exécutant le code non fiable d'une pull request.
 
