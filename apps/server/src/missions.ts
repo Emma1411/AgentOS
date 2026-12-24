@@ -86,7 +86,7 @@ export class MissionService {
     }
   }
 
-  create(workspaceId: string, input: Record<string, unknown>): Mission {
+  create(workspaceId: string, input: Record<string, unknown>, tasks: Task[] = []): Mission {
     const { objective, coordinatorId } = input
     if (typeof objective !== 'string' || !objective.trim() || objective.length > 4_000) {
       throw new MissionError(400, 'Champ invalide : objective.')
@@ -106,7 +106,7 @@ export class MissionService {
     }
     const mission: Mission = {
       id: randomUUID(), workspaceId, coordinatorId, objective: objective.trim(), budget,
-      consumption: { tokens: 0, toolCalls: 0 }, status: 'draft', tasks: [],
+      consumption: { tokens: 0, toolCalls: 0 }, status: 'draft', tasks: structuredClone(tasks),
     }
     this.save(mission)
     return mission
@@ -161,15 +161,17 @@ export class MissionService {
     try {
       const members = this.members(mission.workspaceId).filter((m) => m.agentId !== mission.coordinatorId)
       if (members.length === 0) throw new Error('Aucun agent disponible pour la délégation.')
-      const plan = await ask(mission.coordinatorId, [
-        'Découpe la mission en tâches et assigne chacune à un agent de la liste.',
-        'Réponds uniquement avec ce JSON : {"tasks":[{"key":"t1","agentId":"...","description":"...","dependsOn":[]}]}',
-        `Maximum ${MAX_TASKS} tâches. dependsOn cite seulement des tâches listées avant.`,
-        `Mission : ${mission.objective}`,
-        `Agents : ${JSON.stringify(members)}`,
-      ].join('\n'), false)
-      mission.tasks = parsePlan(plan, new Set(members.map((m) => String(m.agentId))))
-      this.save(mission)
+      if (mission.tasks.length === 0) {
+        const plan = await ask(mission.coordinatorId, [
+          'Découpe la mission en tâches et assigne chacune à un agent de la liste.',
+          'Réponds uniquement avec ce JSON : {"tasks":[{"key":"t1","agentId":"...","description":"...","dependsOn":[]}]}',
+          `Maximum ${MAX_TASKS} tâches. dependsOn cite seulement des tâches listées avant.`,
+          `Mission : ${mission.objective}`,
+          `Agents : ${JSON.stringify(members)}`,
+        ].join('\n'), false)
+        mission.tasks = parsePlan(plan, new Set(members.map((m) => String(m.agentId))))
+        this.save(mission)
+      }
 
       for (const task of mission.tasks) {
         signal.throwIfAborted()
@@ -271,7 +273,7 @@ export class MissionService {
     }
   }
 
-  private members(workspaceId: string) {
+  members(workspaceId: string) {
     return this.store.connection.prepare(`SELECT p.agent_id AS agentId, p.role, p.specialty, d.name AS department
       FROM agent_profiles p
       LEFT JOIN org_units t ON t.id = p.team_id
