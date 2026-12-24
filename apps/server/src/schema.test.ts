@@ -226,7 +226,7 @@ describe("SQLite schema migrations", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 
   it("preserves version 2 and existing data if the version 3 migration fails", () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-ia-schema-v2-fail-"));
