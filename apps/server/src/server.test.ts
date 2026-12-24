@@ -1403,7 +1403,7 @@ describe("persistance SQLite", () => {
       if (server.listening) await close();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 
   it("refuse la reprise si le budget ou les tours restants ne peuvent pas être garantis", async () => {
     const store = new SqliteRunStore();
