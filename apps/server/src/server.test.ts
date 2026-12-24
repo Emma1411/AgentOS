@@ -82,6 +82,31 @@ describe("monitoring server", () => {
     expect(missing.status).toBe(404);
   });
 
+  it("valide les avatars et les expose dans la liste des agents", async () => {
+    for (const avatar of ["a/b", "?x=1", 0, 60, 1.5, null]) {
+      const response = await fetch(`${base}/api/agents`, {
+        method: "POST",
+        body: JSON.stringify({ name: "Agent", instructions: "Aider", avatar }),
+      });
+      expect(response.status).toBe(400);
+    }
+    const created = [] as Array<{ id: string; avatarUrl: string }>;
+    for (const avatar of ["alice", 7, undefined]) {
+      const response = await fetch(`${base}/api/agents`, {
+        method: "POST",
+        body: JSON.stringify({ name: "Agent", instructions: "Aider", avatar }),
+      });
+      expect(response.status).toBe(201);
+      created.push(await response.json() as { id: string; avatarUrl: string });
+    }
+    expect(created[0].avatarUrl).toBe("https://narkis.ai/api/avatar/128/alice.jpg");
+    expect(created[1].avatarUrl).toBe("https://narkis.ai/api/avatar?img=7&size=128");
+    expect(created[2].avatarUrl).toBe(`https://narkis.ai/api/avatar/128/${created[2].id}.jpg`);
+    expect(await (await fetch(`${base}/api/agents`)).json()).toEqual(expect.arrayContaining(
+      created.map(({ id, avatarUrl }) => expect.objectContaining({ id, avatarUrl })),
+    ));
+  });
+
   it("pauses, resumes and stops a run through the shared engine", async () => {
     vi.mocked(provider.complete).mockImplementationOnce(
       () => new Promise(() => {}),
@@ -816,6 +841,42 @@ describe("démarrage par défaut", () => {
 });
 
 describe("persistance SQLite", () => {
+  it("conserve l’avatar d’un agent après redémarrage", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-ia-avatar-"));
+    const path = join(dir, "runs.db");
+    const provider: AgentModelProvider = { name: "fake", complete: vi.fn() };
+    let store = new SqliteRunStore(path);
+    let server = createMonitoringServer(new MonitoringRuntime(provider), { store });
+    const start = async () => {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    };
+    const close = async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      store.close();
+    };
+    try {
+      let base = await start();
+      const response = await fetch(`${base}/api/agents`, {
+        method: "POST",
+        body: JSON.stringify({ name: "Agent", instructions: "Aider", avatar: 7 }),
+      });
+      expect(response.status).toBe(201);
+      const agent = await response.json() as { id: string; avatarUrl: string };
+      await close();
+      store = new SqliteRunStore(path);
+      server = createMonitoringServer(new MonitoringRuntime(provider), { store });
+      base = await start();
+      expect(await (await fetch(`${base}/api/agents`)).json()).toEqual([
+        expect.objectContaining({ id: agent.id, avatarUrl: agent.avatarUrl }),
+      ]);
+    } finally {
+      if (server.listening) await close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
   it("expose uniquement les messages disponibles du checkpoint, indépendamment de la possibilité de reprise", async () => {
     const store = new SqliteRunStore();
     const runtime = new MonitoringRuntime({ name: "fake", complete: vi.fn() });
