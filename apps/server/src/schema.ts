@@ -1,6 +1,6 @@
-import type { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from "node:sqlite";
 
-const CURRENT_SCHEMA_VERSION = 5
+const CURRENT_SCHEMA_VERSION = 5;
 
 // The first migration also adopts the unversioned schemas produced by earlier releases.
 const MIGRATIONS = [
@@ -127,77 +127,133 @@ const MIGRATIONS = [
       id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), data TEXT NOT NULL
     );
   `,
-]
+];
 
-type Column = { name: string; type: string; notnull: number; pk: number }
+type Column = { name: string; type: string; notnull: number; pk: number };
 const EXPECTED_COLUMNS: Record<string, Column[]> = {
-  runs: [{ name: 'id', type: 'TEXT', notnull: 0, pk: 1 }, { name: 'data', type: 'TEXT', notnull: 1, pk: 0 }],
-  agents: [{ name: 'id', type: 'TEXT', notnull: 0, pk: 1 }, { name: 'data', type: 'TEXT', notnull: 1, pk: 0 }],
-  settings: [{ name: 'id', type: 'TEXT', notnull: 0, pk: 1 }, { name: 'data', type: 'TEXT', notnull: 1, pk: 0 }],
-  checkpoints: [{ name: 'run_id', type: 'TEXT', notnull: 0, pk: 1 }, { name: 'data', type: 'TEXT', notnull: 1, pk: 0 }],
+  runs: [
+    { name: "id", type: "TEXT", notnull: 0, pk: 1 },
+    { name: "data", type: "TEXT", notnull: 1, pk: 0 },
+  ],
+  agents: [
+    { name: "id", type: "TEXT", notnull: 0, pk: 1 },
+    { name: "data", type: "TEXT", notnull: 1, pk: 0 },
+  ],
+  settings: [
+    { name: "id", type: "TEXT", notnull: 0, pk: 1 },
+    { name: "data", type: "TEXT", notnull: 1, pk: 0 },
+  ],
+  checkpoints: [
+    { name: "run_id", type: "TEXT", notnull: 0, pk: 1 },
+    { name: "data", type: "TEXT", notnull: 1, pk: 0 },
+  ],
   memory_items: [
-    { name: 'scope', type: 'TEXT', notnull: 1, pk: 1 },
-    { name: 'key', type: 'TEXT', notnull: 1, pk: 2 },
-    { name: 'value', type: 'TEXT', notnull: 1, pk: 0 },
+    { name: "scope", type: "TEXT", notnull: 1, pk: 1 },
+    { name: "key", type: "TEXT", notnull: 1, pk: 2 },
+    { name: "value", type: "TEXT", notnull: 1, pk: 0 },
   ],
   events: [
-    { name: 'seq', type: 'INTEGER', notnull: 0, pk: 1 },
-    { name: 'id', type: 'TEXT', notnull: 0, pk: 0 },
-    { name: 'run_id', type: 'TEXT', notnull: 1, pk: 0 },
-    { name: 'data', type: 'TEXT', notnull: 1, pk: 0 },
+    { name: "seq", type: "INTEGER", notnull: 0, pk: 1 },
+    { name: "id", type: "TEXT", notnull: 0, pk: 0 },
+    { name: "run_id", type: "TEXT", notnull: 1, pk: 0 },
+    { name: "data", type: "TEXT", notnull: 1, pk: 0 },
   ],
-}
+};
 
 function validateBaseline(db: DatabaseSync): void {
   for (const [table, expected] of Object.entries(EXPECTED_COLUMNS)) {
-    const object = db.prepare('SELECT type FROM sqlite_schema WHERE name = ?').get(table)
-    if (object?.type !== 'table') throw new Error(`Schéma SQLite incompatible : ${table}`)
+    const object = db
+      .prepare("SELECT type FROM sqlite_schema WHERE name = ?")
+      .get(table);
+    if (object?.type !== "table")
+      throw new Error(`Schéma SQLite incompatible : ${table}`);
     // Table names are fixed constants, not supplied by an API caller.
-    const columns = db.prepare(`PRAGMA table_info('${table}')`).all()
-    if (columns.length !== expected.length || expected.some((column, index) => {
-      const actual = columns[index]
-      return actual.name !== column.name || actual.type !== column.type || actual.notnull !== column.notnull || actual.pk !== column.pk
-    })) throw new Error(`Schéma SQLite incompatible : ${table}`)
+    const columns = db.prepare(`PRAGMA table_info('${table}')`).all();
+    if (
+      columns.length !== expected.length ||
+      expected.some((column, index) => {
+        const actual = columns[index];
+        return (
+          actual.name !== column.name ||
+          actual.type !== column.type ||
+          actual.notnull !== column.notnull ||
+          actual.pk !== column.pk
+        );
+      })
+    )
+      throw new Error(`Schéma SQLite incompatible : ${table}`);
   }
-  const indexes = db.prepare("PRAGMA index_list('events')").all()
+  const indexes = db.prepare("PRAGMA index_list('events')").all();
   const hasIndex = (name: string, unique: boolean, columns: string[]) => {
-    const index = indexes.find((item) => item.name === name)
-    if (!index || Boolean(index.unique) !== unique || index.partial !== 0) return false
+    const index = indexes.find((item) => item.name === name);
+    if (!index || Boolean(index.unique) !== unique || index.partial !== 0)
+      return false;
     // SQLite-generated index names are escaped before use in the PRAGMA.
-    const fields = db.prepare(`PRAGMA index_info('${name.replaceAll("'", "''")}')`).all()
-    return fields.length === columns.length && fields.every((field, position) => field.name === columns[position])
-  }
-  if (!indexes.some((index) => typeof index.name === 'string' && hasIndex(index.name, true, ['id'])) ||
-      !hasIndex('events_run', false, ['run_id'])) throw new Error('Schéma SQLite incompatible : index des événements')
+    const fields = db
+      .prepare(`PRAGMA index_info('${name.replaceAll("'", "''")}')`)
+      .all();
+    return (
+      fields.length === columns.length &&
+      fields.every((field, position) => field.name === columns[position])
+    );
+  };
+  if (
+    !indexes.some(
+      (index) =>
+        typeof index.name === "string" && hasIndex(index.name, true, ["id"]),
+    ) ||
+    !hasIndex("events_run", false, ["run_id"])
+  )
+    throw new Error("Schéma SQLite incompatible : index des événements");
 }
 
 /** Apply all pending migrations atomically. A failed migration leaves the old schema untouched. */
 export function migrateSchema(db: DatabaseSync): void {
   // SQLite foreign keys are connection-local; setting this inside a transaction is a no-op.
-  db.exec('PRAGMA foreign_keys = ON')
-  if (Number(db.prepare('PRAGMA foreign_keys').get()?.foreign_keys) !== 1) {
-    throw new Error('SQLite foreign keys must be enabled outside a transaction')
+  db.exec("PRAGMA foreign_keys = ON");
+  if (Number(db.prepare("PRAGMA foreign_keys").get()?.foreign_keys) !== 1) {
+    throw new Error(
+      "SQLite foreign keys must be enabled outside a transaction",
+    );
   }
-  db.exec('BEGIN IMMEDIATE')
+  db.exec("BEGIN IMMEDIATE");
   try {
-    const version = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-    if (!Number.isInteger(version) || version < 0 || version > CURRENT_SCHEMA_VERSION) {
-      throw new Error(`Version de schéma SQLite non prise en charge : ${version}`)
+    const version = Number(
+      db.prepare("PRAGMA user_version").get()?.user_version,
+    );
+    if (
+      !Number.isInteger(version) ||
+      version < 0 ||
+      version > CURRENT_SCHEMA_VERSION
+    ) {
+      throw new Error(
+        `Version de schéma SQLite non prise en charge : ${version}`,
+      );
     }
     if (version === 0) {
-      const objects = db.prepare("SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'").all()
-      if (objects.some((object) => typeof object.name !== 'string' || !Object.hasOwn(EXPECTED_COLUMNS, object.name))) {
-        throw new Error('Base SQLite non versionnée non reconnue')
+      const objects = db
+        .prepare(
+          "SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'",
+        )
+        .all();
+      if (
+        objects.some(
+          (object) =>
+            typeof object.name !== "string" ||
+            !Object.hasOwn(EXPECTED_COLUMNS, object.name),
+        )
+      ) {
+        throw new Error("Base SQLite non versionnée non reconnue");
       }
     }
     for (let next = version + 1; next <= CURRENT_SCHEMA_VERSION; next += 1) {
-      db.exec(MIGRATIONS[next - 1])
-      if (next === 1) validateBaseline(db)
-      db.exec(`PRAGMA user_version = ${next}`)
+      db.exec(MIGRATIONS[next - 1]);
+      if (next === 1) validateBaseline(db);
+      db.exec(`PRAGMA user_version = ${next}`);
     }
-    db.exec('COMMIT')
+    db.exec("COMMIT");
   } catch (error) {
-    db.exec('ROLLBACK')
-    throw error
+    db.exec("ROLLBACK");
+    throw error;
   }
 }

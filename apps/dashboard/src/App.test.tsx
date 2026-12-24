@@ -127,7 +127,7 @@ describe('dashboard connecté', () => {
     await screen.findByRole('option', { name: 'Analyste' })
     fireEvent.change(screen.getByLabelText('Nom'), { target: { value: ' Expert ' } })
     fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: ' Aider ' } })
-    fireEvent.change(screen.getByLabelText(/Modèle \(facultatif\)/), { target: { value: 'custom' } })
+    fireEvent.change(screen.getByLabelText('Modèle de l’agent'), { target: { value: 'custom' } })
     fireEvent.click(screen.getByRole('button', { name: 'Créer l’agent' }))
     expect(await screen.findByText('Agent créé.')).toBeInTheDocument()
     expect(JSON.parse(fetchMock.mock.calls.find(([url, init]) => url === '/api/agents' && init?.method === 'POST')![1].body)).toEqual({ name: 'Expert', instructions: 'Aider', model: 'custom' })
@@ -193,7 +193,7 @@ describe('dashboard connecté', () => {
     expect(screen.queryByText('private')).not.toBeInTheDocument()
   })
 
-  it('configure DeepSeek sans conserver la clé dans le formulaire et adopte son modèle par défaut', async () => {
+  it('configure DeepSeek à partir du modèle sans demander le fournisseur ni conserver la clé dans le formulaire', async () => {
     fetchMock.mockImplementation((path: string, init?: RequestInit) => {
       if (path === '/api/health') return Promise.resolve(json({ status: 'ok' }))
       if (path === '/api/agents') return Promise.resolve(json([]))
@@ -203,17 +203,18 @@ describe('dashboard connecté', () => {
       throw new Error(`Unexpected request: ${path}`)
     })
     render(<App />)
-    fireEvent.change(await screen.findByLabelText('Fournisseur IA'), { target: { value: 'deepseek' } })
-    expect(screen.getByLabelText('Modèle du fournisseur')).toHaveValue('deepseek-flash')
+    expect(await screen.findByLabelText('Modèle')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Fournisseur IA')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Modèle'), { target: { value: 'deepseek-flash' } })
     fireEvent.change(screen.getByLabelText('Clé API'), { target: { value: 'cle-fictive-ne-pas-afficher' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer la clé pour cette session' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer la clé et le modèle' }))
     expect(await screen.findByText(/Fournisseur par défaut : deepseek · modèle : deepseek-flash/)).toBeInTheDocument()
     expect(screen.queryByLabelText('Clé API')).not.toBeInTheDocument()
     const configCall = fetchMock.mock.calls.find(([path, init]) => path === '/api/config/model-provider' && init?.method === 'POST')
-    expect(JSON.parse(configCall![1].body)).toEqual({ apiKey: 'cle-fictive-ne-pas-afficher', provider: 'deepseek', model: 'deepseek-flash' })
+    expect(JSON.parse(configCall![1].body)).toEqual({ apiKey: 'cle-fictive-ne-pas-afficher', model: 'deepseek-flash' })
   })
 
-  it('réutilise la clé du fournisseur sélectionné même si sa disponibilité arrive après la sélection', async () => {
+  it('réutilise la clé détectée depuis le modèle même si sa disponibilité arrive après la saisie', async () => {
     const providers = deferred<ReturnType<typeof json>>()
     fetchMock.mockImplementation((path: string, init?: RequestInit) => {
       if (path === '/api/health') return Promise.resolve(json({ status: 'ok' }))
@@ -225,21 +226,17 @@ describe('dashboard connecté', () => {
       throw new Error(`Unexpected request: ${path}`)
     })
     render(<App />)
-    fireEvent.change(screen.getByLabelText('Fournisseur IA'), { target: { value: 'deepseek' } })
+    fireEvent.change(screen.getByLabelText('Modèle'), { target: { value: 'deepseek-flash' } })
     expect(screen.getByLabelText('Clé API')).toBeRequired()
     await act(async () => { providers.resolve(json([{ id: 'openai', configured: false }, { id: 'deepseek', configured: true }])); await providers.promise })
     expect(screen.getByLabelText('Clé API')).not.toBeRequired()
-    fireEvent.click(screen.getByRole('button', { name: 'Lister les modèles' }))
-    expect(await screen.findByText(/Modèles disponibles chargés/)).toBeInTheDocument()
-    const modelsCall = fetchMock.mock.calls.find(([path]) => path === '/api/config/models')!
-    expect(JSON.parse(modelsCall[1].body)).toEqual({ provider: 'deepseek' })
-    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le fournisseur et le modèle' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer la clé et le modèle' }))
     expect(await screen.findByText(/Fournisseur par défaut : deepseek/)).toBeInTheDocument()
     const configCall = fetchMock.mock.calls.find(([path, init]) => path === '/api/config/model-provider' && init?.method === 'POST')!
-    expect(JSON.parse(configCall[1].body)).toEqual({ provider: 'deepseek', model: 'deepseek-flash' })
+    expect(JSON.parse(configCall[1].body)).toEqual({ model: 'deepseek-flash' })
   })
 
-  it('supprime uniquement la clé sélectionnée et impose sa ressaisie', async () => {
+  it('supprime uniquement la clé correspondant au modèle et impose sa ressaisie', async () => {
     fetchMock.mockImplementation((path: string, init?: RequestInit) => {
       if (path === '/api/health') return Promise.resolve(json({ status: 'ok' }))
       if (path === '/api/agents') return Promise.resolve(json([]))
@@ -250,19 +247,19 @@ describe('dashboard connecté', () => {
     })
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Configurer' }))
-    fireEvent.change(screen.getByLabelText('Fournisseur IA'), { target: { value: 'deepseek' } })
+    fireEvent.change(screen.getByLabelText('Modèle'), { target: { value: 'deepseek-flash' } })
     const remove = await screen.findByRole('button', { name: 'Supprimer la clé' })
     fireEvent.click(remove)
     expect(await screen.findByText('Clé supprimée du coffre.')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith('/api/config/model-provider?provider=deepseek', { method: 'DELETE' })
     expect(screen.getByLabelText('Clé API')).toBeRequired()
     expect(screen.queryByRole('button', { name: 'Supprimer la clé' })).not.toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Fournisseur IA'), { target: { value: 'openai' } })
+    fireEvent.change(screen.getByLabelText('Modèle'), { target: { value: 'gpt-4o' } })
     expect(screen.getByLabelText('Clé API')).not.toBeRequired()
     expect(screen.getByRole('button', { name: 'Supprimer la clé' })).toBeInTheDocument()
   })
 
-  it('crée un agent avec son propre fournisseur sans modifier le fournisseur par défaut', async () => {
+  it('crée un agent DeepSeek depuis son modèle sans modifier le fournisseur par défaut', async () => {
     fetchMock.mockImplementation((path: string, init?: RequestInit) => {
       if (path === '/api/health') return Promise.resolve(json({ status: 'ok' }))
       if (path === '/api/providers') return Promise.resolve(json([]))
@@ -276,13 +273,13 @@ describe('dashboard connecté', () => {
     await screen.findByRole('option', { name: 'Analyste' })
     fireEvent.change(screen.getByLabelText('Nom'), { target: { value: 'Expert' } })
     fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: 'Aider' } })
-    fireEvent.change(screen.getByLabelText('Fournisseur de l’agent'), { target: { value: 'deepseek' } })
+    fireEvent.change(screen.getByLabelText('Modèle de l’agent'), { target: { value: 'deepseek-flash' } })
     fireEvent.click(screen.getByRole('button', { name: 'Créer l’agent' }))
     expect(await screen.findByText('deepseek · deepseek-flash')).toBeInTheDocument()
     expect(screen.getByText('openai · model-test')).toBeInTheDocument()
     expect(screen.getByText(/Fournisseur par défaut : openai/)).toBeInTheDocument()
     const call = fetchMock.mock.calls.find(([path, init]) => path === '/api/agents' && init?.method === 'POST')!
-    expect(JSON.parse(call[1].body)).toEqual({ name: 'Expert', instructions: 'Aider', provider: 'deepseek' })
+    expect(JSON.parse(call[1].body)).toEqual({ name: 'Expert', instructions: 'Aider', model: 'deepseek-flash' })
     expect(screen.getByLabelText('Agent')).toHaveValue('agent-2')
   })
 
