@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 
-const CURRENT_SCHEMA_VERSION = 4
+const CURRENT_SCHEMA_VERSION = 5
 
 // The first migration also adopts the unversioned schemas produced by earlier releases.
 const MIGRATIONS = [
@@ -123,19 +123,8 @@ const MIGRATIONS = [
     END;
   `,
   `
-    CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL);
-    CREATE TABLE org_units (
-      id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
-      kind TEXT NOT NULL CHECK (kind IN ('organization','department','team')),
-      parent_id TEXT, name TEXT NOT NULL, lead_agent_id TEXT,
-      UNIQUE(id, workspace_id),
-      FOREIGN KEY(parent_id, workspace_id) REFERENCES org_units(id,workspace_id)
-    );
-    CREATE TABLE agent_profiles (
-      agent_id TEXT PRIMARY KEY REFERENCES agents(id),
-      workspace_id TEXT NOT NULL REFERENCES workspaces(id),
-      team_id TEXT, role TEXT NOT NULL, specialty TEXT NOT NULL, personality TEXT NOT NULL,
-      FOREIGN KEY(team_id,workspace_id) REFERENCES org_units(id,workspace_id)
+    CREATE TABLE missions (
+      id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), data TEXT NOT NULL
     );
   `,
 ]
