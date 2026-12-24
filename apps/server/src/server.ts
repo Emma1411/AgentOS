@@ -49,6 +49,7 @@ import { CollectiveService, handleCollective } from "./collective.js";
 import { SimulationService, handleSimulation } from "./simulation.js";
 import { EvolutionService, handleEvolution } from "./evolution.js";
 import { MonitoringService, handleMonitoring } from "./monitoring.js";
+import { handleSetup } from "./setup.js";
 import { TwinService, handleTwin } from "./twin.js";
 
 const MAX_BODY_BYTES = 16_384;
@@ -671,6 +672,12 @@ export function createMonitoringServer(
       );
       return;
     }
+
+    if (await handleSetup(request, response, url.pathname, {
+      readJson,
+      send: sendJson,
+      fetcher: options.modelFetch,
+    })) return;
 
     if (request.method === "POST" && url.pathname === "/api/config/models") {
       if (
