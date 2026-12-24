@@ -6,9 +6,16 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    open-pull-requests-limit: 5
+    groups:
+      mineures-et-correctifs:
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
     cooldown:
       default-days: 14
+    groups:
+      actions:
+        patterns: ['*']

@@ -17,12 +17,14 @@
     "build": "tsc -p tsconfig.build.json",
     "lint": "eslint src",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage --coverage.include=src/**/*.{ts,tsx} --coverage.thresholds.lines=85 --coverage.thresholds.branches=75 --coverage.thresholds.functions=90"
   },
   "dependencies": {
     "openai": "^7.82.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.12"
+    "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^4.1.12"
   }
 }
