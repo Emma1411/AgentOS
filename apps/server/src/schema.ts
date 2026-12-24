@@ -257,6 +257,37 @@ function validateBaseline(db: DatabaseSync): void {
     throw new Error("Schéma SQLite incompatible : index des événements");
 }
 
+/** Detect incompatible versioned databases without attempting an implicit repair. */
+function validateOrganizationSchema(db: DatabaseSync): void {
+  const tables: Record<string, string[]> = {
+    workspaces: ["id", "name"],
+    org_units: ["id", "workspace_id", "kind", "parent_id", "name", "lead_agent_id"],
+    agent_profiles: ["agent_id", "workspace_id", "team_id", "role", "specialty", "personality"],
+  };
+  for (const [table, required] of Object.entries(tables)) {
+    const object = db.prepare("SELECT type FROM sqlite_schema WHERE name = ?").get(table);
+    if (object?.type !== "table") throw new Error(`Schéma SQLite incompatible : table ${table} absente.`);
+    // The table names are constants above and never come from an API request.
+    const columns = db.prepare(`PRAGMA table_info('${table}')`).all().map((column) => column.name);
+    if (required.some((name) => !columns.includes(name))) {
+      throw new Error(`Schéma SQLite incompatible : colonnes de ${table} manquantes.`);
+    }
+  }
+  const triggers: Record<string, string> = {
+    org_units_validate_insert: "org_units",
+    org_units_validate_update: "org_units",
+    org_units_leader_insert: "org_units",
+    org_units_leader_update: "org_units",
+    agent_profiles_validate_insert: "agent_profiles",
+    agent_profiles_validate_update: "agent_profiles",
+    agent_profiles_leader_delete: "agent_profiles",
+  };
+  const find = db.prepare("SELECT tbl_name FROM sqlite_schema WHERE type = 'trigger' AND name = ?");
+  for (const [name, table] of Object.entries(triggers)) {
+    if (find.get(name)?.tbl_name !== table) throw new Error(`Schéma SQLite incompatible : trigger ${name} absent.`);
+  }
+}
+
 /** Apply all pending migrations atomically. A failed migration leaves the old schema untouched. */
 export function migrateSchema(db: DatabaseSync): void {
   // SQLite foreign keys are connection-local; setting this inside a transaction is a no-op.
@@ -301,6 +332,7 @@ export function migrateSchema(db: DatabaseSync): void {
       if (next === 1) validateBaseline(db);
       db.exec(`PRAGMA user_version = ${next}`);
     }
+    validateOrganizationSchema(db);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
