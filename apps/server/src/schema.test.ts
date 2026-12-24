@@ -12,7 +12,7 @@ const oldSchema = `
   CREATE INDEX events_run ON events (run_id);
 `
 
-const dropV4 = 'DROP TABLE agent_profiles; DROP TABLE org_units; DROP TABLE workspaces;'
+const dropV4 = 'DROP TABLE missions; DROP TABLE agent_profiles; DROP TABLE org_units; DROP TABLE workspaces;'
 
 describe('SQLite schema migrations', () => {
   it('adopts an actual unversioned runs/events database and preserves its data', async () => {
@@ -34,7 +34,7 @@ describe('SQLite schema migrations', () => {
       expect(store.getRun('run-1')?.output).toBe('old')
       store.close()
       const check = new DatabaseSync(path)
-      expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(4)
+      expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(5)
       check.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -109,7 +109,7 @@ describe('SQLite schema migrations', () => {
       })
       reopened.close()
       const db = new DatabaseSync(path)
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(4)
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(5)
       db.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -160,7 +160,7 @@ describe('SQLite schema migrations', () => {
     db.exec(`${dropV4} PRAGMA user_version = 3; INSERT INTO agents VALUES ('legacy', '{"name":"Legacy"}')`)
     db.exec('PRAGMA foreign_keys = OFF')
     migrateSchema(db)
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(4)
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(5)
     expect(db.prepare('PRAGMA foreign_keys').get()?.foreign_keys).toBe(1)
     expect(db.prepare('SELECT data FROM agents WHERE id = ?').get('legacy')?.data).toBe('{"name":"Legacy"}')
     expect(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('workspaces', 'org_units', 'agent_profiles') ORDER BY name").all()).toEqual([

@@ -6,6 +6,7 @@ import { SqliteRunStore, serializeMemoryValue, validMemoryIdentifier, type Appro
 import { PROVIDERS, isProviderId, listModels, providerForModel, publicProviders, validKey, type ModelProviderId } from './providers.js'
 import { SystemCredentialStore, type CredentialStore } from './credential-store.js'
 import { OrganizationService, handleOrganization } from './organization.js'
+import { MissionService, handleMissions } from './missions.js'
 
 const MAX_BODY_BYTES = 16_384
 const MAX_FINISHED_RUNS = 100
@@ -123,6 +124,11 @@ export function createMonitoringServer(
   const finished = new Map<string, true>()
   let serverClosed = false
   store.markInterrupted()
+  const missions = new MissionService(store, runtime, {
+    ready: () => !config || config.configured,
+    begin: () => config?.beginRun(),
+    end: () => config?.endRun(),
+  })
   for (const approval of [...store.expirePendingApprovals(), ...store.markExecutingApprovalsIndeterminate()]) {
     writeAudit(store, approval.status === 'expired' ? 'approval.expire' : 'approval.reconcile', approval.id, approval.status, { runId: approval.runId, toolName: approval.toolName })
   }
@@ -281,6 +287,8 @@ export function createMonitoringServer(
       response.writeHead(204).end()
       return
     }
+
+    if (await handleMissions(request, response, url.pathname, missions, { readJson, send: sendJson })) return
 
     if (await handleOrganization(request, response, url.pathname, organization, {
       readJson,
