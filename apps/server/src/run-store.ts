@@ -432,6 +432,12 @@ export class SqliteRunStore implements AgentMemoryStore {
       .run(agent.id, JSON.stringify(agent));
   }
 
+  updateAgentInstructions(id: string, instructions: string): void {
+    this.db
+      .prepare("UPDATE agents SET data = json_set(data, '$.instructions', ?) WHERE id = ?")
+      .run(instructions, id);
+  }
+
   listAgents(): StoredAgent[] {
     return this.db
       .prepare("SELECT data FROM agents")

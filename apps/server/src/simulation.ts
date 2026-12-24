@@ -16,9 +16,10 @@ export interface Scenario {
   toolResults: Record<string, string>;
 }
 
-export type Configuration =
+export type Configuration = { instructions?: string } & (
   | { name: string; type: "single"; agentId: string; model?: string }
-  | { name: string; type: "team"; coordinatorId: string; memberIds: string[]; model?: string };
+  | { name: string; type: "team"; coordinatorId: string; memberIds: string[]; model?: string }
+);
 
 export interface Trial {
   scenarioId: string;
@@ -134,7 +135,7 @@ export class SimulationService {
     if (!result.changes) throw new MissionError(404, "Scénario introuvable dans ce workspace.");
   }
 
-  start(workspaceId: string, input: Record<string, unknown>): Evaluation {
+  start(workspaceId: string, input: Record<string, unknown>, instructions: Record<string, string> = {}): Evaluation {
     this.assertWorkspace(workspaceId);
     const members = new Set(this.missions.members(workspaceId).map((m) => String(m.agentId)));
     const member = (id: unknown): string => {
@@ -184,7 +185,12 @@ export class SimulationService {
     if (this.active.size > 0) throw new MissionError(409, "Une évaluation est déjà en cours.");
     if (!this.hooks.ready()) throw new MissionError(503, "Aucun fournisseur de modèle configuré.");
     const evaluation: Evaluation = {
-      id: randomUUID(), workspaceId, scenarios, configurations, price,
+      id: randomUUID(), workspaceId, scenarios,
+      configurations: configurations.map((configuration) => ({
+        ...configuration,
+        ...(instructions[configuration.name] === undefined ? {} : { instructions: instructions[configuration.name] }),
+      })),
+      price,
       repetitions: repetitions as number, maxTokensPerTrial: maxTokensPerTrial as number,
       judgeAgentId: input.judgeAgentId === undefined ? undefined : member(input.judgeAgentId),
       status: "running", trials: [],
@@ -275,6 +281,9 @@ export class SimulationService {
     let failure: string | undefined;
     try {
       const sandbox = this.sandbox(ids, scenario, configuration.model);
+      if (configuration.type === "single" && configuration.instructions) {
+        sandbox.getAgent(configuration.agentId)!.agent.instructions = configuration.instructions;
+      }
       const ask = async (agentId: string, prompt: string) => {
         signal.throwIfAborted();
         const remaining = evaluation.maxTokensPerTrial - tokens;

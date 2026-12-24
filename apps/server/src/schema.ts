@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
-const CURRENT_SCHEMA_VERSION = 8;
+const CURRENT_SCHEMA_VERSION = 9;
 
 // The first migration also adopts the unversioned schemas produced by earlier releases.
 const MIGRATIONS = [
@@ -151,6 +151,12 @@ const MIGRATIONS = [
     );
     CREATE TABLE evaluations (
       id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), data TEXT NOT NULL
+    );
+  `,
+  `
+    CREATE TABLE agent_versions (
+      id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+      agent_id TEXT NOT NULL REFERENCES agents(id), data TEXT NOT NULL
     );
   `,
 ];
