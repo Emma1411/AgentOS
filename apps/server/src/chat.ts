@@ -37,6 +37,7 @@ export interface Conversation {
 
 export class ChatService {
   private readonly busy = new Set<string>();
+  private approvalGuard: (proposalId: string, workspaceId: string) => boolean = () => true;
 
   constructor(
     private readonly store: SqliteRunStore,
@@ -44,6 +45,11 @@ export class ChatService {
     private readonly missions: MissionService,
     private readonly hooks: MissionHooks = { ready: () => true, begin: () => {}, end: () => {} },
   ) {}
+
+  /** Optional policy for proposals created by integrations with additional access scopes. */
+  setApprovalGuard(guard: (proposalId: string, workspaceId: string) => boolean): void {
+    this.approvalGuard = guard;
+  }
 
   create(input: Record<string, unknown>): Conversation {
     const { workspaceId, coordinatorId } = input;
@@ -111,6 +117,9 @@ export class ChatService {
     if (proposal.status === "approved") return proposal;
     if (proposal.status !== "pending") throw new MissionError(409, `Ce plan n'est plus valide (${proposal.status}).`);
     const { workspaceId, coordinatorId } = this.get(proposal.conversationId);
+    if (!this.approvalGuard(proposal.id, workspaceId)) {
+      throw new MissionError(403, "L'accès du Twin à ce workspace a été révoqué.");
+    }
     const mission = this.missions.create(workspaceId, { objective: proposal.objective, coordinatorId }, proposal.tasks);
     try {
       this.missions.start(workspaceId, mission.id);
