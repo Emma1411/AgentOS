@@ -1,9 +1,11 @@
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readdir, realpath } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import type { AgentFunction } from "@agent-ia/agents";
 import { safeFetch, type Fetcher } from "./monitoring.js";
 
 const MAX_TEXT = 8_000;
+const MAX_FILE_BYTES = 200_000;
 
 export interface ToolOptions {
   /** Dossier que les agents peuvent lire. Sans lui, les outils de fichiers n'existent pas. */
@@ -29,6 +31,27 @@ export async function insideDirectory(root: string, path: string): Promise<strin
   // les fichiers cachés (.env, .git) restent hors de portée
   if (target.slice(base.length).split(sep).some((part) => part.startsWith("."))) throw new Error("Chemin refusé.");
   return target;
+}
+
+/** Vérifie et lit le même fichier ouvert : il ne peut pas être remplacé entre les deux. */
+async function readBounded(path: string): Promise<string> {
+  // O_NOFOLLOW et O_NONBLOCK n'existent pas sous Windows
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error("Fichier invalide.");
+    // la lecture est bornée même si le fichier grossit pendant qu'on le lit
+    const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
+    let size = 0;
+    while (size < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, size, buffer.length - size, null);
+      if (bytesRead === 0) break;
+      size += bytesRead;
+    }
+    if (size > MAX_FILE_BYTES) throw new Error("Fichier trop volumineux.");
+    return buffer.toString("utf8", 0, size);
+  } finally {
+    await handle.close();
+  }
 }
 
 export function htmlToText(html: string): string {
@@ -62,11 +85,7 @@ export function toolCatalog({ filesDir, fetcher = safeFetch }: ToolOptions = {})
           .map((e) => e.isDirectory() ? `${e.name}/` : e.name).slice(0, 200).join("\n") || "Dossier vide.";
       }),
       tool("read_file", "Lit un fichier texte du dossier partagé.", { path }, async (args) => {
-        const file = await insideDirectory(filesDir, String(args.path));
-        const info = await stat(file);
-        if (!info.isFile()) throw new Error("Fichier invalide.");
-        if (info.size > 200_000) throw new Error("Fichier trop volumineux.");
-        return (await readFile(file, "utf8")).slice(0, MAX_TEXT);
+        return (await readBounded(await insideDirectory(filesDir, String(args.path)))).slice(0, MAX_TEXT);
       }),
     );
   }
