@@ -1,27 +1,35 @@
-# Paquet d’orchestration d’agents
+# @agent-ia/agents
 
-Ce paquet commence par reprendre les types et valeurs par défaut de `src/types.ts` du projet [Plurality AI Agents](https://github.com/pluralityai/agents), au commit [`b3016b4`](https://github.com/pluralityai/agents/commit/b3016b4b813d4336948b503bf8179635f75293c7).
+Paquet TypeScript privé d’orchestration d’agents en mémoire et dans le processus courant. Son point d’entrée exporte les types, utilitaires, fournisseurs et runtimes décrits ci-dessous.
 
-Les premiers incréments ont repris les types, les utilitaires et l’exécution isolée des tool calls. L’adaptateur OpenAI prépare les messages, outils et options de complétion, puis les envoie à un client injecté. Il est testé avec un client simulé ; aucune clé ni aucun appel réseau réel ne sont nécessaires aux tests. Les prompts, messages et contextes sensibles ne sont pas inclus dans les logs de debug. L’orchestration complète `Swarm` et son exécution en production restent des étapes distinctes.
+## Exécution
 
-## Runtime actuel
+- `Agent` décrit notamment un modèle, des instructions et des fonctions. `AgentRuntime` utilise un fournisseur `ModelProvider` injecté ; `OpenAIProvider` implémente ce contrat avec l’API Chat Completions et un client OpenAI injecté.
+- `start()` retourne un `RunHandle` avec une promesse, un état, un instantané des messages produits et les commandes `pause()`, `resume()` et `cancel()`. Un signal externe peut aussi annuler le run. La pause prend effet aux points de contrôle de la boucle, sans interrompre une opération déjà lancée.
+- La boucle est bornée à huit tours par défaut (`maxTurns`). Elle exécute les outils synchrones ou asynchrones successivement, accepte les mises à jour de contexte et les transferts via `Agent` ou `Result`, et peut laisser les appels d’outil sans exécution avec `executeTools: false`. L’épuisement des tours produit `BudgetExceededError` avec la limite `turns`.
+- Les requêtes modèle acceptent un délai `timeoutMs` et jusqu’à cinq réessais configurés par `maxRetries` (zéro par défaut). Un timeout interrompt la requête sans réessai du moteur. L’annulation ou le timeout ne garantit pas l’arrêt du travail sous-jacent ; un outil synchrone bloquant ne peut pas être interrompu et un outil asynchrone déjà lancé peut continuer.
+- `authorizeToolCall`, les callbacks de cycle de vie et `onCheckpoint` permettent à l’intégrateur de contrôler ou observer l’exécution. Le checkpoint est émis après un tour avec outils ; sa conservation et la construction d’une reprise relèvent de l’intégrateur. Ces hooks ne constituent pas à eux seuls un système d’approbation ni une reprise durable.
 
-Le runtime est indépendant du fournisseur via `ModelProvider`. `OpenAIProvider` est l’adaptateur disponible. `AgentRuntime.start()` exécute les tours bornés, appelle les outils synchrones ou asynchrones et gère les transferts `Agent`/`Result`. L’exécuteur `executeToolCalls()` renvoie une promesse. Un run peut être mis en pause, repris ou annulé ; les appels modèle disposent de timeouts et de retries configurables. `RunOptions.budget` permet de limiter les tokens cumulés, la durée totale (pauses comprises), les appels d’outil et les transferts. Une limite atteinte fait échouer le run avec un `BudgetExceededError` et un identifiant de limite ; des outils synchrones bloquants ne peuvent pas être interrompus, et un outil asynchrone déjà lancé peut continuer après l’arrêt du run. Lorsqu'un budget de tokens est actif, un usage d'entrée ou de sortie manquant ou invalide sur une réponse réussie interrompt le run avec `BudgetUsageUnavailableError`, avant les outils ou le tour suivant. Les appels déjà envoyés et les tentatives échouées peuvent cependant être facturés sans usage connu ; le contrôle a lieu après la réponse et ne garantit pas un plafond de consommation ou de facturation.
+`executeToolCalls()` est aussi utilisable directement : il valide les arguments JSON et les paramètres, exécute les fonctions et renvoie les messages d’outil, les changements de contexte et un éventuel agent de transfert. Les erreurs d’outil sont renvoyées sous forme de messages. Ces fonctions s’exécutent dans le processus appelant : le paquet ne fournit pas de sandbox.
 
-Le serveur utilise `MonitoringRuntime` comme façade de registre et de supervision au-dessus du même moteur `AgentRuntime` : il n’existe plus de seconde boucle d’exécution. La façade conserve son contrat de fournisseur historique `AgentModelProvider`, adapté au contrat générique `ModelProvider`, ainsi que les commandes pause, reprise et arrêt. Un arrêt renvoie les messages déjà produits ; une annulation par signal externe rejette la promesse. Les identifiants de runs de la façade ne peuvent pas être réutilisés pendant la vie du processus. Le serveur expérimental configure OpenAI ou DeepSeek (API compatible OpenAI), avec un modèle global modifiable et une clé gardée uniquement en mémoire ; les agents peuvent aussi recevoir un identifiant de modèle distinct.
+## Budgets et limites
 
-Avec un budget de tokens, le moteur n'effectue pas de réessai automatique après l'échec d'un appel modèle. Les adaptateurs OpenAI intégrés désactivent aussi les réessais du SDK pour cet appel, même si le client est configuré pour réessayer. Les fournisseurs personnalisés reçoivent `disableProviderRetries: true` et doivent respecter cette consigne ; leurs réessais internes ne peuvent pas être empêchés par le moteur. Sans budget de tokens, les réessais conservent leur comportement existant.
+`RunOptions.budget` accepte `maxTotalTokens`, `maxDurationMs`, `maxToolCalls` et `maxHandoffs` ; `budgetConsumption` permet de fournir une consommation initiale. La durée inclut les pauses. Une limite atteinte lors d’un contrôle entraîne `BudgetExceededError`, dont `limit` identifie la limite.
 
-Les événements de cycle de vie, modèle, outils et usage des tokens sont envoyés à `RuntimeEventSink`. `InMemoryEventStore` permet de les consulter et de s’y abonner en local. Il est **volatile et limité au processus** : il ne remplace ni une base persistante, ni une file de tâches, ni un serveur d’événements pour le front.
+Les tokens sont comptés après une réponse réussie et contrôlés avant la poursuite du run : une dernière réponse peut dépasser le seuil et terminer normalement si aucune autre opération n’est nécessaire. Avec un budget de tokens, un usage d’entrée ou de sortie manquant ou invalide provoque `BudgetUsageUnavailableError`, avant les outils ou le tour suivant. Les appels déjà envoyés et les tentatives échouées peuvent être facturés sans usage connu : ce budget ne garantit donc pas un plafond de consommation ou de facturation.
 
-La façade possède son propre registre, sa mémoire et son store d’événements en mémoire. Les instances séparées ne partagent pas leur état. Le suivi des statuts de runs est également conservé en mémoire et n’est pas limité en taille ; ce runtime expérimental n’est pas adapté en l’état à un serveur durable à fort trafic.
+Avec `maxTotalTokens`, le moteur ne réessaie pas les appels modèle échoués et demande au fournisseur de désactiver ses propres réessais (`disableProviderRetries`). Les deux adaptateurs OpenAI intégrés désactivent les réessais du SDK pour ces appels ; un fournisseur personnalisé doit respecter lui-même cette consigne.
 
-## À construire ensuite
+## Supervision et workflows
 
-- persistance des runs, événements, checkpoints et mémoires ;
-- approbations humaines et registre d’outils avec permissions ;
-- workflows parallèles/conditionnels et reprise après redémarrage ;
-- adaptateurs Anthropic, Gemini, Mistral et Ollama ;
-- API serveur sécurisée et connexion du tableau de bord au flux d’événements.
+`MonitoringRuntime` fournit un registre d’agents, des statuts et les commandes de pause, reprise et arrêt au-dessus du même `AgentRuntime`, via le contrat `AgentModelProvider`. `OpenAIModelProvider` implémente ce contrat ; `createOpenAIClient()` construit un client à partir d’une clé explicite ou de `OPENAI_API_KEY`, avec une URL de base facultative. Un arrêt demandé renvoie un instantané avec le statut `stopped` ; une annulation par signal externe rejette la promesse. Les identifiants de runs ne sont pas réutilisables pendant la vie de cette instance de `MonitoringRuntime`.
 
-Le code amont est distribué sous licence Apache-2.0. Voir le fichier [`LICENSE`](../../LICENSE) et [`NOTICE`](../../NOTICE). Toute adaptation ultérieure devra signaler les modifications dans le fichier concerné et conserver les mentions applicables.
+`AgentWorkflow` propose des étapes séquentielles ou parallèles : le mode séquentiel ajoute le contenu du dernier message de l’étape précédente aux messages de la suivante ; le mode parallèle lance les étapes avec `Promise.all`. Ces helpers ne fournissent pas de moteur de workflow durable ou conditionnel.
+
+Les événements du moteur sont transmis à `RuntimeEventSink`. `InMemoryEventStore` les conserve sans limite de taille ; `InMemoryRuntimeEventStore`, utilisé par défaut par la façade, conserve au plus 2 000 événements par défaut et permet également les abonnements. Par défaut, `InMemoryAgentMemory`, le registre et les statuts de runs sont locaux à chaque instance ; les statuts ne sont pas bornés. Ces composants sont volatils, sans persistance, coordination entre processus ni transport réseau intégrés.
+
+L’adaptateur bas niveau `requestCompletion()` peut demander une réponse en streaming, mais les fournisseurs OpenAI intégrés exécutent des complétions non streaming. Les logs de préparation OpenAI ne contiennent que des métadonnées de requête ; les erreurs d’outils peuvent néanmoins être journalisées en mode debug et doivent être traitées comme potentiellement sensibles.
+
+## Attribution et licence
+
+Ce paquet contient du code dérivé de [Plurality AI Agents](https://github.com/pluralityai/agents), notamment `src/types.ts`, au commit [`b3016b4`](https://github.com/pluralityai/agents/commit/b3016b4b813d4336948b503bf8179635f75293c7). Copyright 2024 Plurality AI. Le code amont est distribué sous licence Apache-2.0 ; les adaptations et les mentions applicables sont précisées dans [NOTICE](../../NOTICE). Voir également la [licence](../../LICENSE). Les fichiers modifiés doivent conserver les mentions applicables et signaler leurs modifications.

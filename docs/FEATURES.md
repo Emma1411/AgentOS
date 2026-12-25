@@ -1,0 +1,35 @@
+# Fonctionnalités et limites
+
+État déduit de l'implémentation actuelle. Une route ou un service backend ne signifie pas que le dashboard possède un écran correspondant. Voir [ARCHITECTURE.md](ARCHITECTURE.md) pour les frontières et la persistance, et [DEVELOPMENT.md](DEVELOPMENT.md) pour les essais.
+
+## Dashboard disponible
+
+L'interface permet de configurer ou supprimer une clé de fournisseur, de consulter et créer des agents, de lancer un run avec nombre de tours et budgets facultatifs, puis de le mettre en pause, le reprendre ou l'arrêter. Elle affiche les résultats des runs suivis et les événements récents. Le fournisseur et le modèle par défaut sont configurables ; le modèle saisi à la création détermine aussi le fournisseur de l'agent.
+
+Elle ne fournit pas d'écrans pour les fonctionnalités backend décrites ci-dessous : organisation, permissions et approbations, audit, missions, chat, mémoires, discussions, simulation, versions, surveillance ou Twin. Elle ne recharge pas l'historique complet après redémarrage et n'est pas un outil d'administration de production.
+
+## Capacités backend accessibles par API
+
+| Domaine | Comportement implémenté et limites principales |
+| --- | --- |
+| Agents et runs | Création, modification et suppression d'agents ; choix des outils et permissions ; lancement, contrôle, historique paginé, transcriptions, usage observé et reprise conditionnelle par checkpoint. La reprise après panne n'est pas la reprise d'un run simplement mis en pause. |
+| Outils et approbations | Catalogue `current_time` et `read_web_page` ; `list_files` et `read_file` seulement si `AGENT_FILES_DIR` est configuré. Règles `allow`, `deny` ou `approval_required` par agent ; sans règle, refus pour les runs. La lecture web exige une approbation. Les demandes expirent et une action en cours au redémarrage peut devenir indéterminée. Les routes `/api/tools`, `/api/agents/:id/tools`, `/api/agents/:id/permissions` et `/api/approvals` exposent ces mécanismes. |
+| Audit | `/api/audit` liste au plus 500 entrées demandées, centrées sur certaines permissions et approbations de runs. Ce n'est pas un journal complet des actions métier, ni une preuve d'identité ou d'intégrité ; voir [architecture](ARCHITECTURE.md#effets-et-observabilité). |
+| Organisation | Workspaces, organisations, départements, équipes, profils et responsables via `/api/workspaces`. La hiérarchie est contrôlée, sans isolation de sécurité multi-tenant. Les profils sont intégrés aux instructions par le fournisseur configurable. |
+| Missions et chat | Missions persistées, planification par coordinateur, tâches dépendantes, file et commandes pause/reprise/annulation. Les tâches d'une mission sont exécutées séquentiellement ; plusieurs missions peuvent être actives. Les outils doivent être autorisés à la fois pour l'agent et le coordinateur : ceux nécessitant approbation sont refusés en mission. Après interruption d'une action à effet incertain, la reprise demande une décision explicite. Le chat peut proposer un plan ; son approbation crée et lance une mission, mais une mission peut aussi être lancée directement par API. |
+| Mémoire et intelligence collective | Mémoire clé-valeur générale `/api/memory`, et mémoire partagée par workspace ou équipe. Les discussions de 2 à 5 agents produisent propositions, critiques et synthèse ; leur mémorisation est explicite et les outils sont désactivés. Une discussion interrompue au redémarrage est marquée échouée. |
+| Simulation | Scénarios immuables, configurations individuelles ou d'équipe, contrôles et rapports ; outils réels remplacés par des réponses simulées. Les appels au modèle restent réels si le fournisseur l'est. Un juge modèle facultatif utilise son propre budget, non inclus dans les tokens de l'essai ; un prix fourni et versionné donne seulement une estimation, pas une facture. |
+| Évolution | Proposition de nouvelles instructions à partir d'échecs, comparaison à la version active sur des scénarios distincts, activation explicite après test et retour à une ancienne version active. `force` peut autoriser une activation moins performante après test ; les permissions et budgets ne sont pas versionnés. |
+| Surveillance | Sources HTTPS sur domaines autorisés, règles de présence ou de changement, alertes persistées et analyse modèle facultative sous budget quotidien. Le traitement périodique dépend du serveur en marche et n'est pas une garantie de livraison exactement une fois. |
+| Twin | Notes et objectifs personnels, accès explicite `read` ou `propose` par workspace, réponses sans outils et propositions passant par le chat. Ces autorisations limitent le service Twin, mais ne constituent pas une authentification de l'API locale. |
+
+Voir le [guide API](API.md) pour les routes et leurs contrats, ainsi que les sources des services [missions](../apps/server/src/missions/missions.ts), [chat](../apps/server/src/chat/chat.ts), [collectif](../apps/server/src/collective/collective.ts), [simulation](../apps/server/src/simulation/simulation.ts), [évolution](../apps/server/src/evolution/evolution.ts), [surveillance](../apps/server/src/monitoring/monitoring.ts) et [Twin](../apps/server/src/twin/twin.ts). La [roadmap](backend-roadmap.md) est historique et non un inventaire à jour des fonctionnalités.
+
+## Budgets et effets externes
+
+- Les runs peuvent borner tours, tokens, durée, appels d'outils et transferts. Les missions et autres services ont leurs propres budgets ; leur portée et leurs valeurs ne doivent pas être confondues avec celles d'un run individuel.
+- Avec un budget de tokens, une réponse modèle réussie sans usage d'entrée et de sortie valide provoque un échec avant les outils ou le tour suivant. Le contrôle intervient après la réponse : dépassements, requêtes échouées ou annulées et appels déjà envoyés peuvent être facturés. Le moteur et les adaptateurs intégrés désactivent alors les réessais modèle automatiques ; les fournisseurs personnalisés doivent respecter cette consigne. Sans budget de tokens, les politiques habituelles restent applicables.
+- L'usage exposé par run est calculé à partir d'événements persistés et sa complétude reste inconnue ; il n'est ni un relevé de facturation ni un plafond de coût. En simulation, les éventuels frais du juge ne figurent pas dans les tokens de l'essai.
+- Un arrêt n'annule pas nécessairement une requête ou un outil déjà lancé ; aucun effet externe n'est garanti exactement une fois. Les données envoyées aux fournisseurs, pages web et fichiers partagés doivent être considérées comme potentiellement sensibles ou non fiables. Les URL d'avatars chargées par un client contactent le service tiers narkis.ai.
+
+OpenAI et DeepSeek sont proposés, mais une boucle d'outils réelle n'est validée que pour le fournisseur, le modèle et la date d'un essai réussi ; les tests simulés ne prouvent pas cette compatibilité. Voir [fournisseurs : essai réel](PROVIDERS.md#essai-réel-volontaire).
