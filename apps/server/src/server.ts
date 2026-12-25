@@ -53,6 +53,7 @@ import { MonitoringService, handleMonitoring } from "./monitoring.js";
 import { handleSetup } from "./setup.js";
 import { TwinService, handleTwin } from "./twin.js";
 import { avatarUrl, isAvatar } from "./avatar.js";
+import { handleExtensions, restoreTools, syncPersonas, withPersona } from "./extensions.js";
 
 const MAX_BODY_BYTES = 16_384;
 const MAX_FINISHED_RUNS = 100;
@@ -208,7 +209,7 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
       provider = this.createProvider(key, providerId);
       this.providers.set(providerId, provider);
     }
-    return provider.complete(options);
+    return provider.complete({ ...options, agent: withPersona(options.agent) });
   }
 }
 
@@ -218,6 +219,7 @@ export function createMonitoringServer(
     openAIConfig?: ConfigurableOpenAIProvider;
     store?: SqliteRunStore;
     modelFetch?: typeof fetch;
+    filesDir?: string;
   } = {},
 ) {
   const store = options.store ?? new SqliteRunStore();
@@ -303,6 +305,9 @@ export function createMonitoringServer(
       runtime.registerAgent(saved.id, agent);
     }
   }
+  const toolOptions = { filesDir: options.filesDir ?? process.env.AGENT_FILES_DIR };
+  restoreTools(store, runtime, toolOptions);
+  syncPersonas(store, runtime);
   const unsubscribe = runtime.eventStore.subscribe((event) => {
     try {
       store.appendEvent(safeEvent(event));
@@ -374,10 +379,13 @@ export function createMonitoringServer(
           signal,
         }) => {
           const ownerAgentId = agentId ?? runOptions.agentId;
-          const decision = store.getToolDecision(
+          const configuredDecision = store.getToolDecision(
             ownerAgentId,
             toolCall.function.name,
           );
+          const decision = toolCall.function.name === "read_web_page"
+            ? "approval_required"
+            : configuredDecision;
           if (decision === "allow") {
             writeAudit(
               store,
@@ -575,6 +583,19 @@ export function createMonitoringServer(
     if (await handleCollective(request, response, url, collective, { readJson, send: sendJson })) return;
     if (await handleChat(request, response, url.pathname, chat, { readJson, send: sendJson })) return;
     if (await handleMissions(request, response, url.pathname, missions, { readJson, send: sendJson })) return;
+
+    if (await handleExtensions(request, response, url, {
+      store,
+      runtime,
+      tools: toolOptions,
+      readJson,
+      send: sendJson,
+    })) return;
+
+    // le profil a pu changer : on le relit après la réponse
+    if (url.pathname.startsWith("/api/workspaces/") && request.method !== "GET") {
+      response.once("finish", () => syncPersonas(store, runtime));
+    }
 
     if (
       await handleOrganization(request, response, url.pathname, organization, {
@@ -883,7 +904,9 @@ export function createMonitoringServer(
             agentId,
             tools: entry.agent.functions.map((tool) => ({
               toolName: tool.name,
-              decision: byName.get(tool.name)?.decision ?? "deny",
+              decision: tool.name === "read_web_page"
+                ? "approval_required"
+                : byName.get(tool.name)?.decision ?? "deny",
               updatedAt: byName.get(tool.name)?.updatedAt,
             })),
           });
@@ -926,6 +949,13 @@ export function createMonitoringServer(
         sendJson(response, 400, {
           error:
             "Chaque outil de l’agent doit avoir une décision valide unique.",
+        });
+        return;
+      }
+      if (body.tools.some((item: { toolName: string; decision: ToolDecision }) =>
+        item.toolName === "read_web_page" && item.decision !== "approval_required")) {
+        sendJson(response, 400, {
+          error: "La lecture web doit toujours demander une approbation.",
         });
         return;
       }
@@ -2047,6 +2077,12 @@ if (
     { store },
   );
   server.once("close", () => store.close());
+  const shutdown = () => {
+    server.close(() => process.exit(0));
+    server.closeAllConnections();
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
   void listenOnLoopback(server)
     .then((address) => {
       console.info(
