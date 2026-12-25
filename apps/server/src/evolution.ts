@@ -182,6 +182,19 @@ export class EvolutionService {
     return version;
   }
 
+  /** Une modification à la main devient la version active : le retour arrière reste possible. */
+  recordManualEdit(agentId: string, instructions: string): void {
+    const versions = this.store.connection.prepare("SELECT data FROM agent_versions WHERE agent_id = ? ORDER BY rowid")
+      .all(agentId).map((row) => JSON.parse(String(row.data)) as AgentVersion);
+    const active = versions.find((version) => version.status === "active");
+    if (!active) return;
+    this.save({ ...active, status: "archived" });
+    this.save({
+      ...active, id: randomUUID(), number: versions.length + 1, instructions,
+      test: undefined, createdAt: new Date().toISOString(),
+    });
+  }
+
   private save(version: AgentVersion): AgentVersion {
     this.store.connection.prepare(`INSERT INTO agent_versions (id, workspace_id, agent_id, data) VALUES (?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET data = excluded.data`)

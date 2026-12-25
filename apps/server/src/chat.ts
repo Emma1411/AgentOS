@@ -69,6 +69,20 @@ export class ChatService {
     return JSON.parse(String(row.data));
   }
 
+  list(workspaceId?: string) {
+    const rows = workspaceId === undefined
+      ? this.store.connection.prepare("SELECT data FROM conversations").all()
+      : this.store.connection.prepare("SELECT data FROM conversations WHERE workspace_id = ?").all(workspaceId);
+    return rows.map((row) => JSON.parse(String(row.data)) as Conversation)
+      .map(({ id, workspaceId: conversationWorkspaceId, coordinatorId, messages }) => ({
+        id, workspaceId: conversationWorkspaceId, coordinatorId,
+        title: messages[0]?.content.slice(0, 80) ?? "Nouvelle conversation",
+        updatedAt: messages.at(-1)?.createdAt ?? null,
+        messageCount: messages.length,
+      }))
+      .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+  }
+
   proposals(conversationId: string): Proposal[] {
     return this.store.connection.prepare("SELECT data FROM proposals WHERE conversation_id = ? ORDER BY rowid")
       .all(conversationId).map((row) => this.expire(JSON.parse(String(row.data))));
@@ -280,7 +294,11 @@ export async function handleChat(
       if (!parsed) return true;
       body = parsed;
     }
-    if (route === "POST conversations") http.send(response, 201, service.create(body));
+    if (route === "GET conversations") {
+      const query = new URL(request.url ?? "/", "http://localhost").searchParams;
+      http.send(response, 200, service.list(query.get("workspaceId") ?? undefined));
+    }
+    else if (route === "POST conversations") http.send(response, 201, service.create(body));
     else if (route === "GET conversations/:id/messages") http.send(response, 200, service.snapshot(id));
     else if (route === "POST conversations/:id/messages") http.send(response, 201, await service.send(id, body));
     else if (route === "GET conversations/:id/stream") stream(response, service, id);
