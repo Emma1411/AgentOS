@@ -240,7 +240,7 @@ export function createMonitoringServer(
     ready: () => !config || config.configured,
     begin: () => config?.beginRun(),
     end: () => config?.endRun(),
-  });
+  }, Math.min(Math.max(Number(process.env.MISSION_CONCURRENCY) || 3, 1), 10));
   const chat = new ChatService(store, runtime, missions, {
     ready: () => !config || config.configured,
     begin: () => config?.beginRun(),
@@ -1719,6 +1719,7 @@ export function createMonitoringServer(
   });
   monitoring.startScheduler();
   server.once("close", () => {
+    missions.shutdown();
     monitoring.stopScheduler();
     serverClosed = true;
     unsubscribe();

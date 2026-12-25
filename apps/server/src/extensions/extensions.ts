@@ -134,7 +134,7 @@ export async function handleExtensions(
   // suppression : les exécutions et missions passées restent consultables
   const used = db.prepare("SELECT data FROM watches").all().some((row) => JSON.parse(String(row.data)).agentId === id) ||
     db.prepare("SELECT data FROM missions").all().map((row) => JSON.parse(String(row.data))).some((mission) =>
-      mission.status === "running" &&
+      ["queued", "running", "paused"].includes(mission.status) &&
       (mission.coordinatorId === id || mission.tasks.some((task: { agentId: string }) => task.agentId === id)));
   if (used) {
     send(response, 409, { error: "Cet agent est utilisé par une mission en cours ou une surveillance." });
