@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { BudgetExceededError, type MonitoringRuntime, type RunBudget } from '@agent-ia/agents'
-import type { SqliteRunStore } from './run-store.js'
+import type { SqliteRunStore } from '../persistence/run-store.js'
 
 const MAX_TASKS = 8
 const MAX_ATTEMPTS = 2

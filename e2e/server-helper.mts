@@ -5,7 +5,7 @@ import { MonitoringRuntime, type AgentModelProvider } from '@agent-ia/agents'
 import { createServer as createViteServer, type ViteDevServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import { localApiProxy } from '../apps/dashboard/vite.config.js'
-import { SqliteRunStore } from '../apps/server/src/run-store.js'
+import { SqliteRunStore } from '../apps/server/src/persistence/run-store.js'
 import { createMonitoringServer } from '../apps/server/src/server.js'
 
 // The parent supplies a fresh directory, never a path from the environment.

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createMonitoringServer, listenOnLoopback } from "./server.js";
-import { SqliteRunStore } from "./run-store.js";
+import { createMonitoringServer, listenOnLoopback } from "../server.js";
+import { SqliteRunStore } from "../persistence/run-store.js";
 
 let close: (() => Promise<unknown>) | undefined;
 afterEach(async () => { await close?.(); delete process.env.PORT; });

@@ -36,7 +36,7 @@ jobs:
         run: |
           if [ -n "$OPENAI_API_KEY" ]; then echo "::add-mask::$OPENAI_API_KEY"; fi
           if [ -n "$DEEPSEEK_API_KEY" ]; then echo "::add-mask::$DEEPSEEK_API_KEY"; fi
-      - run: npx vitest run src/real-providers.test.ts
+      - run: npx vitest run src/providers/real-providers.test.ts
         working-directory: apps/server
         env:
           AGENT_IA_REAL_PROVIDER: ${{ inputs.provider }}

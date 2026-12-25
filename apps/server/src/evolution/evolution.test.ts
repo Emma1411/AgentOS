@@ -1,10 +1,10 @@
 import { Agent, MonitoringRuntime, type AgentModelProvider } from "@agent-ia/agents";
 import { afterEach, describe, expect, it } from "vitest";
 import { EvolutionService } from "./evolution.js";
-import { MissionService } from "./missions.js";
-import { OrganizationService } from "./organization.js";
-import { SqliteRunStore } from "./run-store.js";
-import { SimulationService } from "./simulation.js";
+import { MissionService } from "../missions/missions.js";
+import { OrganizationService } from "../organization/organization.js";
+import { SqliteRunStore } from "../persistence/run-store.js";
+import { SimulationService } from "../simulation/simulation.js";
 
 let store: SqliteRunStore;
 afterEach(() => store.close());

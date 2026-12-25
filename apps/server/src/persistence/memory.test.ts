@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SqliteRunStore } from './run-store.js'
-import { createMonitoringServer } from './server.js'
+import { createMonitoringServer } from '../server.js'
 
 describe('SQLite memory adapter', () => {
   it('conserves JSON values across reopening and isolates scopes and keys', async () => {
