@@ -102,6 +102,7 @@ export interface StoredAgent {
   model: string;
   provider?: string;
   avatar?: string | number;
+  tools?: string[];
 }
 
 export interface StoredProviderSettings {

@@ -13,9 +13,11 @@ afterEach(() => store.close());
 
 function setup() {
   store = new SqliteRunStore();
+  const usedAgents: string[] = [];
   const provider: AgentModelProvider = {
     name: "fake",
-    complete: async ({ history }) => {
+    complete: async ({ agent, history }) => {
+      usedAgents.push(agent.name);
       const prompt = String(history[0]?.content);
       let content = "Réponse Twin.";
       if (prompt.startsWith("Classe")) {
@@ -43,7 +45,7 @@ function setup() {
   const monitoring = new MonitoringService(store, runtime, missions);
   const collective = new CollectiveService(store, runtime, missions);
   const twin = new TwinService(store, runtime, missions, chat, monitoring, collective);
-  return { twin, missions, chat, workspaceId };
+  return { twin, missions, chat, workspaceId, usedAgents };
 }
 
 describe("digital twin", () => {
@@ -81,5 +83,15 @@ describe("digital twin", () => {
     twin.revoke(workspaceId);
     expect(twin.history()).toEqual([]);
     await expect(twin.ask(workspaceId, "Lis ses données.")).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("uses the selected Twin agent when it belongs to the workspace", async () => {
+    const { twin, workspaceId, usedAgents } = setup();
+    twin.setAccess(workspaceId, "read");
+    store.connection.prepare("INSERT OR REPLACE INTO settings (id, data) VALUES ('twin', ?)")
+      .run(JSON.stringify({ agentId: "dev" }));
+
+    await twin.ask(workspaceId, "Résume ce workspace.");
+    expect(usedAgents).toEqual(["dev"]);
   });
 });

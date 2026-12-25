@@ -97,8 +97,7 @@ export class TwinService {
   async ask(workspaceId: string, question: unknown): Promise<{ answer: string; history: TwinHistoryEntry }> {
     this.requireAccess(workspaceId, "read");
     const content = validText(question, "content", 4_000);
-    const members = this.missions.members(workspaceId);
-    const agentId = String(members[0]?.agentId ?? "");
+    const agentId = this.pickAgent(workspaceId);
     if (!agentId) throw new MissionError(404, "Aucun agent disponible dans ce workspace.");
     if (!this.hooks.ready()) throw new MissionError(503, "Aucun fournisseur de modèle configuré.");
     const context = this.workspaceContext(workspaceId);
@@ -133,7 +132,7 @@ export class TwinService {
   async propose(workspaceId: string, request: unknown, key?: unknown): Promise<{ message: Message; history: TwinHistoryEntry }> {
     this.requireAccess(workspaceId, "propose");
     const content = validText(request, "content", 4_000);
-    const coordinatorId = String(this.missions.members(workspaceId)[0]?.agentId ?? "");
+    const coordinatorId = this.pickAgent(workspaceId);
     if (!coordinatorId) throw new MissionError(404, "Aucun agent disponible dans ce workspace.");
     const conversation = this.chat.create({ workspaceId, coordinatorId });
     const message = await this.chat.send(conversation.id, {
@@ -154,6 +153,14 @@ export class TwinService {
     if (!current || (minimum === "propose" && current !== "propose")) {
       throw new MissionError(403, "Accès du Twin non autorisé pour ce workspace.");
     }
+  }
+
+  /** L'agent choisi s'il est dans ce workspace, sinon le premier membre. */
+  private pickAgent(workspaceId: string): string {
+    const row = this.store.connection.prepare("SELECT data FROM settings WHERE id = 'twin'").get();
+    const preferred = row ? JSON.parse(String(row.data)).agentId : undefined;
+    const members = this.missions.members(workspaceId).map((member) => String(member.agentId));
+    return members.includes(preferred) ? preferred : members[0] ?? "";
   }
 
   private workspaceContext(workspaceId: string) {
