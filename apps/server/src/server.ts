@@ -43,7 +43,8 @@ import {
   type CredentialStore,
 } from "./credential-store.js";
 import { OrganizationService, handleOrganization } from "./organization.js";
-import { MissionService, handleMissions } from "./missions.js";
+import { MissionError, MissionService, handleMissions } from "./missions.js";
+import { updateAgent } from "./agent-update.js";
 import { ChatService, handleChat } from "./chat.js";
 import { CollectiveService, handleCollective } from "./collective.js";
 import { SimulationService, handleSimulation } from "./simulation.js";
@@ -841,6 +842,24 @@ export function createMonitoringServer(
           updatedAt,
         })),
       );
+      return;
+    }
+
+    const agentUpdate = url.pathname.match(/^\/api\/agents\/([\w-]+)$/);
+    if (agentUpdate && request.method === "PATCH") {
+      if (!/^application\/json\s*(?:;|$)/i.test(request.headers["content-type"] ?? "")) {
+        sendJson(response, 415, { error: "Le type de contenu doit être application/json." });
+        return;
+      }
+      const body = await readJson(request, response);
+      if (!body) return;
+      try {
+        const { avatar, ...updated } = updateAgent(store, runtime, evolution, agentUpdate[1], body);
+        sendJson(response, 200, { ...updated, avatarUrl: avatarUrl(avatar) });
+      } catch (error) {
+        if (error instanceof MissionError) sendJson(response, error.status, { error: error.message });
+        else sendJson(response, 503, { error: "Modification de l’agent impossible." });
+      }
       return;
     }
 

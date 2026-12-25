@@ -126,7 +126,8 @@ export default function App() {
         setEvents((current) => current.some((item) => item.id === event.id) ? current : [...current, event].slice(-HISTORY_LIMIT))
       })
     } catch {
-      setConnection('disconnected')
+      // différé : la règle React interdit un setState synchrone dans un effet
+      queueMicrotask(() => setConnection('disconnected'))
     }
     return () => { controller.abort(); source?.close() }
   }, [])
