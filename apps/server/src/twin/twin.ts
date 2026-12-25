@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { MonitoringRuntime } from "@agent-ia/agents";
-import { ChatService, type Message } from "./chat.js";
-import { CollectiveService } from "./collective.js";
-import { MissionError, type MissionHooks, type MissionService } from "./missions.js";
-import { MonitoringService } from "./monitoring.js";
-import type { SqliteRunStore } from "./run-store.js";
+import { ChatService, type Message } from "../chat/chat.js";
+import { CollectiveService } from "../collective/collective.js";
+import { MissionError, type MissionHooks, type MissionService } from "../missions/missions.js";
+import { MonitoringService } from "../monitoring/monitoring.js";
+import type { SqliteRunStore } from "../persistence/run-store.js";
 
 export type TwinAccess = "read" | "propose";
 export interface TwinNote {

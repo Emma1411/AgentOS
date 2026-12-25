@@ -9,8 +9,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SqliteRunStore } from "./run-store.js";
-import { createMonitoringServer } from "./server.js";
+import { SqliteRunStore } from "../persistence/run-store.js";
+import { createMonitoringServer } from "../server.js";
 
 describe("persisted usage observations", () => {
   it("distinguishes missing, invalid and zero usage and does not double-count terminal events", () => {

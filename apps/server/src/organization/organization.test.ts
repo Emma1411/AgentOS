@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AddressInfo } from "node:net";
 import { OrganizationService } from "./organization.js";
-import { SqliteRunStore } from "./run-store.js";
-import { createMonitoringServer } from "./server.js";
+import { SqliteRunStore } from "../persistence/run-store.js";
+import { createMonitoringServer } from "../server.js";
 
 let store: SqliteRunStore;
 let service: OrganizationService;

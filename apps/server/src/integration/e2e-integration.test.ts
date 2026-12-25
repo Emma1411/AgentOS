@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MonitoringRuntime, type AgentModelProvider } from "@agent-ia/agents";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Conversation, Message, Proposal } from "./chat.js";
-import type { Mission } from "./missions.js";
-import { SqliteRunStore } from "./run-store.js";
-import { createMonitoringServer } from "./server.js";
+import type { Conversation, Message, Proposal } from "../chat/chat.js";
+import type { Mission } from "../missions/missions.js";
+import { SqliteRunStore } from "../persistence/run-store.js";
+import { createMonitoringServer } from "../server.js";
 
 describe("intégration HTTP : conversation et mission persistantes", () => {
   let directory: string | undefined;

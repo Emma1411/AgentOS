@@ -126,7 +126,7 @@ $env:AGENT_IA_REAL_PROVIDER = 'openai' # ou 'deepseek'
 $keyName = if ($env:AGENT_IA_REAL_PROVIDER -eq 'openai') { 'OPENAI_API_KEY' } else { 'DEEPSEEK_API_KEY' }
 [Environment]::SetEnvironmentVariable($keyName, [System.Net.NetworkCredential]::new('', (Read-Host 'Clé API' -AsSecureString)).Password, 'Process')
 npm run build --workspace @agent-ia/agents
-npm run test --workspace @agent-ia/server -- src/real-providers.test.ts
+npm run test --workspace @agent-ia/server -- src/providers/real-providers.test.ts
 ```
 
 Les modèles par défaut sont ceux configurés par le serveur ; `AGENT_IA_REAL_MODEL` permet de choisir un autre modèle. L'essai OpenAI refuse une variable `OPENAI_BASE_URL` définie pour éviter d'envoyer la clé à une destination inattendue. Répéter séparément pour chaque fournisseur ; un échec ou une absence de clé ne constitue pas une validation. Après l'essai, supprimer les variables de ce terminal ou fermer celui-ci :

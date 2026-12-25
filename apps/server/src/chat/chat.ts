@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { MonitoringRuntime } from "@agent-ia/agents";
-import { MissionError, parsePlan, type MissionHooks, type MissionService, type Task } from "./missions.js";
-import type { SqliteRunStore } from "./run-store.js";
+import { MissionError, parsePlan, type MissionHooks, type MissionService, type Task } from "../missions/missions.js";
+import type { SqliteRunStore } from "../persistence/run-store.js";
 
 const PROPOSAL_TTL_MS = 30 * 60 * 1000;
 const STOP = /^(arr[êe]te tout|annule([- ]la)?( mission)?|stop)\s*[.!]*$/i;

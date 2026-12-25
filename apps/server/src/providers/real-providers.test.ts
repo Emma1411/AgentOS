@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Agent, MonitoringRuntime, type AgentFunction } from '@agent-ia/agents'
-import { ConfigurableOpenAIProvider } from './server.js'
+import { ConfigurableOpenAIProvider } from '../server.js'
 import { isProviderId, PROVIDERS, validKey } from './providers.js'
 
 const selectedProvider = process.env.AGENT_IA_REAL_PROVIDER

@@ -11,7 +11,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage --coverage.include=src/**/*.{ts,tsx} --coverage.thresholds.lines=72 --coverage.thresholds.branches=62 --coverage.thresholds.functions=78",
-    "db:repair": "tsx src/repair-db.ts"
+    "db:repair": "tsx src/persistence/repair-db.ts"
   },
   "dependencies": {
     "@agent-ia/agents": "0.1.0",

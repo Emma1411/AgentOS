@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { open, readdir, realpath } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import type { AgentFunction } from "@agent-ia/agents";
-import { safeFetch, type Fetcher } from "./monitoring.js";
+import { safeFetch, type Fetcher } from "../monitoring/monitoring.js";
 
 const MAX_TEXT = 8_000;
 const MAX_FILE_BYTES = 200_000;

@@ -4,8 +4,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import type { MonitoringRuntime } from "@agent-ia/agents";
-import { MissionError, type MissionHooks, type MissionService } from "./missions.js";
-import type { SqliteRunStore } from "./run-store.js";
+import { MissionError, type MissionHooks, type MissionService } from "../missions/missions.js";
+import type { SqliteRunStore } from "../persistence/run-store.js";
 
 const MAX_BYTES = 500_000;
 const DEFAULT_DAILY_TOKENS = 50_000;

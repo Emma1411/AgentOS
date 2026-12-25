@@ -1,11 +1,11 @@
 import { Agent, MonitoringRuntime, type AgentModelProvider } from "@agent-ia/agents";
 import { afterEach, describe, expect, it } from "vitest";
-import { ChatService } from "./chat.js";
-import { CollectiveService } from "./collective.js";
-import { MissionService } from "./missions.js";
-import { MonitoringService } from "./monitoring.js";
-import { OrganizationService } from "./organization.js";
-import { SqliteRunStore } from "./run-store.js";
+import { ChatService } from "../chat/chat.js";
+import { CollectiveService } from "../collective/collective.js";
+import { MissionService } from "../missions/missions.js";
+import { MonitoringService } from "../monitoring/monitoring.js";
+import { OrganizationService } from "../organization/organization.js";
+import { SqliteRunStore } from "../persistence/run-store.js";
 import { TwinService } from "./twin.js";
 
 let store: SqliteRunStore;

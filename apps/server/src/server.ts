@@ -28,7 +28,7 @@ import {
   type StoredApprovalRequest,
   type StoredRun,
   type ToolDecision,
-} from "./run-store.js";
+} from "./persistence/run-store.js";
 import {
   PROVIDERS,
   isProviderId,
@@ -37,28 +37,28 @@ import {
   publicProviders,
   validKey,
   type ModelProviderId,
-} from "./providers.js";
+} from "./providers/providers.js";
 import {
   SystemCredentialStore,
   type CredentialStore,
-} from "./credential-store.js";
-import { OrganizationService, handleOrganization } from "./organization.js";
-import { MissionError, MissionService, handleMissions } from "./missions.js";
-import { updateAgent } from "./agent-update.js";
-import { ChatService, handleChat } from "./chat.js";
-import { CollectiveService, handleCollective } from "./collective.js";
-import { SimulationService, handleSimulation } from "./simulation.js";
-import { EvolutionService, handleEvolution } from "./evolution.js";
-import { MonitoringService, handleMonitoring } from "./monitoring.js";
-import { handleSetup } from "./setup.js";
-import { TwinService, handleTwin } from "./twin.js";
-import { avatarUrl, isAvatar } from "./avatar.js";
-import { handleExtensions, restoreTools, syncPersonas, withPersona } from "./extensions.js";
+} from "./providers/credential-store.js";
+import { OrganizationService, handleOrganization } from "./organization/organization.js";
+import { MissionError, MissionService, handleMissions } from "./missions/missions.js";
+import { updateAgent } from "./agents/agent-update.js";
+import { ChatService, handleChat } from "./chat/chat.js";
+import { CollectiveService, handleCollective } from "./collective/collective.js";
+import { SimulationService, handleSimulation } from "./simulation/simulation.js";
+import { EvolutionService, handleEvolution } from "./evolution/evolution.js";
+import { MonitoringService, handleMonitoring } from "./monitoring/monitoring.js";
+import { handleSetup } from "./providers/setup.js";
+import { TwinService, handleTwin } from "./twin/twin.js";
+import { avatarUrl, isAvatar } from "./agents/avatar.js";
+import { handleExtensions, restoreTools, syncPersonas, withPersona } from "./extensions/extensions.js";
 
 const MAX_BODY_BYTES = 16_384;
 const MAX_FINISHED_RUNS = 100;
 const APPROVAL_TTL_MS = 15 * 60 * 1000;
-export type { ModelProviderId } from "./providers.js";
+export type { ModelProviderId } from "./providers/providers.js";
 const DEFAULT_MODELS: Record<ModelProviderId, string> = {
   openai: PROVIDERS.openai.defaultModel,
   deepseek: PROVIDERS.deepseek.defaultModel,

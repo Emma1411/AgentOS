@@ -1,9 +1,9 @@
 import type { Agent, MonitoringRuntime } from "@agent-ia/agents";
 import { isAvatar } from "./avatar.js";
-import type { EvolutionService } from "./evolution.js";
-import { MissionError } from "./missions.js";
-import { isProviderId, providerForModel } from "./providers.js";
-import type { SqliteRunStore } from "./run-store.js";
+import type { EvolutionService } from "../evolution/evolution.js";
+import { MissionError } from "../missions/missions.js";
+import { isProviderId, providerForModel } from "../providers/providers.js";
+import type { SqliteRunStore } from "../persistence/run-store.js";
 
 const FIELDS = new Set(["name", "instructions", "model", "provider", "avatar"]);
 

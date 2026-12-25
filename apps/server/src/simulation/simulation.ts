@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MonitoringRuntime, type Agent } from "@agent-ia/agents";
-import { MissionError, parsePlan, type MissionHooks, type MissionService } from "./missions.js";
-import type { SqliteRunStore } from "./run-store.js";
+import { MissionError, parsePlan, type MissionHooks, type MissionService } from "../missions/missions.js";
+import type { SqliteRunStore } from "../persistence/run-store.js";
 
 const MAX_TRIALS = 50;
 

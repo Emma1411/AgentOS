@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { Agent } from "@agent-ia/agents";
 import { afterAll, describe, expect, it } from "vitest";
 import { withPersona } from "./extensions.js";
-import { SqliteRunStore } from "./run-store.js";
-import { createMonitoringServer, listenOnLoopback } from "./server.js";
+import { SqliteRunStore } from "../persistence/run-store.js";
+import { createMonitoringServer, listenOnLoopback } from "../server.js";
 import { htmlToText, insideDirectory, toolCatalog } from "./tools.js";
 
 const directory = mkdtempSync(join(tmpdir(), "tools-"));

@@ -11,12 +11,9 @@ import { get, type Server } from "node:http";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  ConfigurableOpenAIProvider,
-  createMonitoringServer,
-} from "./server.js";
-import { providerForModel } from "./providers.js";
-import { SqliteRunStore } from "./run-store.js";
+import { createMonitoringServer, ConfigurableOpenAIProvider } from "../server.js";
+import { providerForModel } from "../providers/providers.js";
+import { SqliteRunStore } from "../persistence/run-store.js";
 
 describe("monitoring server", () => {
   let server: Server;
