@@ -161,7 +161,7 @@ export class ChatService {
     let stopped = 0;
     for (const proposal of this.proposals(conversationId)) {
       if (proposal.status === "pending") this.saveProposal({ ...proposal, status: "rejected" });
-      if (proposal.missionId && this.missions.get(workspaceId, proposal.missionId).status === "running") {
+      if (proposal.missionId && ["queued", "running", "paused"].includes(this.missions.get(workspaceId, proposal.missionId).status)) {
         this.missions.cancel(workspaceId, proposal.missionId);
         stopped += 1;
       }

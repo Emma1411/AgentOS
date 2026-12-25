@@ -7,6 +7,9 @@ import { safeFetch, type Fetcher } from "../monitoring/monitoring.js";
 const MAX_TEXT = 8_000;
 const MAX_FILE_BYTES = 200_000;
 
+/** Outils sans effet : les rejouer après une panne est sans risque. */
+export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(["current_time", "read_web_page", "list_files", "read_file"]);
+
 export interface ToolOptions {
   /** Dossier que les agents peuvent lire. Sans lui, les outils de fichiers n'existent pas. */
   filesDir?: string;
