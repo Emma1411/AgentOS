@@ -55,6 +55,7 @@ import { TwinService, handleTwin } from "./twin/twin.js";
 import { avatarUrl, isAvatar } from "./agents/avatar.js";
 import { handleExtensions, restoreTools, syncPersonas, withPersona } from "./extensions/extensions.js";
 import { serveDashboard } from "./web/static.js";
+import { MemoryTavilyKey, SearchService, SystemTavilyKey, handleSearch, type TavilyKey } from "./search/search.js";
 
 const MAX_BODY_BYTES = 16_384;
 const MAX_FINISHED_RUNS = 100;
@@ -222,6 +223,7 @@ export function createMonitoringServer(
     modelFetch?: typeof fetch;
     filesDir?: string;
     dashboardDir?: string;
+    tavilyKey?: TavilyKey;
   } = {},
 ) {
   const store = options.store ?? new SqliteRunStore();
@@ -307,7 +309,19 @@ export function createMonitoringServer(
       runtime.registerAgent(saved.id, agent);
     }
   }
-  const toolOptions = { filesDir: options.filesDir ?? process.env.AGENT_FILES_DIR };
+  const search = new SearchService(store, {
+    keyFor: (provider) => config?.keyFor(provider),
+    currentProvider: () =>
+      config?.publicConfiguration().provider ??
+      (isProviderId(runtime.provider.name) ? runtime.provider.name : "openai"),
+    tavily: options.tavilyKey ?? new MemoryTavilyKey(),
+    openaiModel: process.env.OPENAI_SEARCH_MODEL,
+    fetcher: options.modelFetch,
+  });
+  const toolOptions = {
+    filesDir: options.filesDir ?? process.env.AGENT_FILES_DIR,
+    search: (query: string) => search.search(query),
+  };
   restoreTools(store, runtime, toolOptions);
   syncPersonas(store, runtime);
   const unsubscribe = runtime.eventStore.subscribe((event) => {
@@ -598,6 +612,8 @@ export function createMonitoringServer(
     if (await handleCollective(request, response, url, collective, { readJson, send: sendJson })) return;
     if (await handleChat(request, response, url.pathname, chat, { readJson, send: sendJson })) return;
     if (await handleMissions(request, response, url.pathname, missions, { readJson, send: sendJson })) return;
+
+    if (await handleSearch(request, response, url.pathname, search, { readJson, send: sendJson })) return;
 
     if (await handleExtensions(request, response, url, {
       store,
@@ -2095,6 +2111,7 @@ export async function startApp(options: {
     store,
     dashboardDir: options.dashboardDir,
     filesDir: options.filesDir,
+    tavilyKey: new SystemTavilyKey(),
   });
   try {
     await new Promise<void>((resolve, reject) => {
@@ -2125,7 +2142,7 @@ if (
   const store = new SqliteRunStore(process.env.DB_PATH ?? "agent-ia.db");
   const server = createMonitoringServer(
     createRuntime(new SystemCredentialStore(), store),
-    { store },
+    { store, tavilyKey: new SystemTavilyKey() },
   );
   server.once("close", () => store.close());
   const shutdown = () => {
