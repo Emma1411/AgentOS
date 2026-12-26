@@ -56,19 +56,27 @@ async function fromExcel(buffer: Buffer, sheet?: string): Promise<string> {
   return selected.map((s) => `## Feuille : ${s.sheet}\n${s.data.map((row) => row.map(cell).join(",")).join("\n")}`).join("\n\n");
 }
 
+function sanitizeHtmlToText(input: string): string {
+  const entities: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
+  let previous: string;
+  let current = input;
+  do {
+    previous = current;
+    current = current
+      .replace(/<\/p><\/t([dh])>/g, "</t$1>")
+      .replace(/<\/t[dh]>/g, " | ")
+      .replace(/<\/(p|tr|h[1-6]|li)>/g, "\n")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&(lt|gt|quot|#39|amp);/g, (entity) => entities[entity] ?? entity);
+  } while (current !== previous);
+  return current.trim();
+}
+
 async function fromWord(buffer: Buffer): Promise<string> {
   checkArchive(buffer);
   const { default: mammoth } = await import("mammoth");
   const { value } = await mammoth.convertToHtml({ buffer }, { convertImage: mammoth.images.imgElement(async () => ({ src: "" })) });
-  const entities: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
-  return value
-    .replace(/<\/p><\/t([dh])>/g, "</t$1>")
-    .replace(/<\/t[dh]>/g, " | ")
-    .replace(/<\/(p|tr|h[1-6]|li)>/g, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&(lt|gt|quot|#39|amp);/g, (entity) => entities[entity])
-    .replace(/<[^>]+>/g, "")
-    .trim();
+  return sanitizeHtmlToText(value);
 }
 
 async function fromPdf(buffer: Buffer): Promise<string> {
