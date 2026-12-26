@@ -12,6 +12,8 @@ Les variables ci-dessous sont lues par le processus serveur ; les définir avant
 | `OPENAI_API_KEY` | Repli initial uniquement pour OpenAI si `LLM_API_KEY` est absente. Une `LLM_API_KEY` définie mais invalide ne déclenche pas ce repli. |
 | `MISSION_CONCURRENCY` | Concurrence des missions : valeur numérique bornée entre 1 et 10 ; défaut 3 si absente, invalide ou égale à zéro. |
 | `AGENT_FILES_DIR` | Dossier partagé activant les outils de liste et de lecture de fichiers ; sans valeur, ces outils ne figurent pas au catalogue. Choisir un dossier dédié sans secrets. |
+| `TAVILY_API_KEY` | Clé de recherche Tavily si aucune clé n'est présente dans le coffre système (ou dans le coffre injecté au serveur). |
+| `OPENAI_SEARCH_MODEL` | Modèle utilisé par l'API OpenAI Responses pour la recherche web ; modèle par défaut `gpt-4o-mini`. |
 
 La clé initiale doit être non vide, composée de caractères ASCII imprimables sans espace, et comporter au maximum 4 096 caractères. La sélection fournisseur/modèle enregistrée dans SQLite est restaurée au démarrage et peut remplacer la sélection initiale issue de l'environnement ; la clé initiale reste associée au fournisseur initial, pas nécessairement à celui restauré. Les détails de priorité, du coffre et de la suppression figurent dans [Fournisseurs](PROVIDERS.md).
 
@@ -41,3 +43,7 @@ Un seul serveur doit utiliser la base à la fois. Avant une mise à jour ou une 
 Les runs actifs au redémarrage sont marqués échoués. Une reprise explicite crée une nouvelle branche et exige un checkpoint sûr, sans activité modèle ou outil potentiellement facturable ou à effet externe depuis celui-ci ; les effets externes ne sont ni annulés ni garantis exactement une fois. Le flux SSE ne rejoue que les 100 derniers événements en mémoire de la session ; le dashboard ne recharge pas les anciens runs. Pour les détails de l'historique, des transcriptions partielles et des checkpoints, voir le [guide API](API.md#messages-checkpoints-et-reprise).
 
 Les outils de fichiers limitent les chemins au dossier configuré et excluent les chemins cachés ; leurs résultats peuvent néanmoins être envoyés au fournisseur et persistés. Ne partager que des données appropriées.
+
+## Recherche web
+
+La recherche utilise par défaut le moteur associé au fournisseur de modèle sélectionné s'il a une clé disponible, sinon Tavily. `PUT /api/search` permet de choisir `auto`, `deepseek`, `openai` ou `tavily` et de régler la limite quotidienne (100 par défaut, calculée en UTC). Une sélection explicite sans clé correspondante ne bascule pas vers un autre moteur. La clé Tavily peut être configurée par `TAVILY_API_KEY` ou via l'API ; le mode serveur normal la conserve dans le coffre système. Voir les [routes de recherche](API.md#recherche-web).

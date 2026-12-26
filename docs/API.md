@@ -20,6 +20,14 @@ Les exemples utilisent `http://127.0.0.1:8787`. Envoyez les corps comme objets J
 
 Les clés ne sont pas enregistrées dans SQLite ni dans le stockage navigateur. Le script serveur utilise le coffre système et refuse l'enregistrement de la clé si celui-ci est indisponible ; elles peuvent aussi provenir de l'environnement. Les données envoyées aux fournisseurs et les URL d'avatars externes ont leurs propres implications de confidentialité : voir [DATABASE.md](DATABASE.md#sécurité-des-données).
 
+## Recherche web
+
+- `GET /api/search` retourne le moteur (`auto`, `deepseek`, `openai` ou `tavily`), la limite quotidienne et le nombre d'appels utilisés aujourd'hui en UTC, le moteur actif et les moteurs disponibles. Aucune clé n'est renvoyée.
+- `PUT /api/search` accepte `engine` et/ou `dailyLimit` (entier sûr positif ou nul). En mode `auto`, le moteur du fournisseur de modèle sélectionné est prioritaire, puis Tavily ; un échec d'un moteur ne provoque pas de bascule automatique. La limite par défaut est 100 et zéro désactive les appels.
+- `PUT /api/search/tavily-key` accepte `{"apiKey":"…"}` et `DELETE /api/search/tavily-key` retire la clé. La clé n'est pas stockée dans SQLite ni retournée par l'API ; le démarrage normal utilise le coffre système. `TAVILY_API_KEY` est aussi accepté comme variable d'environnement.
+
+Les agents peuvent utiliser l'outil `web_search` lorsqu'il leur est affecté. Il accepte une requête de 1 à 1 000 caractères et retourne au plus cinq résultats. Les missions appliquent en plus `budget.maxSearches` (10 par défaut) ; le compteur `consumption.searches` est inclus dans l'objet de mission. Elles conservent les sources issues des résultats d'outils dans `sources`. `unverifiedSources` recense les URL présentes dans la synthèse qui ne figurent pas parmi ces sources ; ce contrôle ne garantit pas la véracité du contenu. La lecture ultérieure d'une page (`read_web_page`) reste soumise à approbation selon les politiques d'outils. Les préférences et le compteur quotidien sont enregistrés dans SQLite ; seule la clé Tavily est conservée dans le coffre système en mode serveur.
+
 ## Exécutions
 
 ### Démarrer et contrôler

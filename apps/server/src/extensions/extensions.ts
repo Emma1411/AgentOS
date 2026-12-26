@@ -120,7 +120,7 @@ export async function handleExtensions(
     }
     const current = new Map(store.getToolPolicies(id).map((policy) => [policy.toolName, policy.decision]));
     store.updateAgent({ ...saved, tools: names as string[] });
-    // La lecture web reste obligatoirement soumise à approbation.
+    // La lecture d'une page web reste obligatoirement soumise à approbation.
     store.replaceToolPolicies(id, (names as string[]).map((toolName) => ({
       toolName,
       decision: toolName === "read_web_page" ? "approval_required" :

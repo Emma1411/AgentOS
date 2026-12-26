@@ -56,20 +56,27 @@ describe("outils et agents", () => {
       });
     try {
       const availableTools = await (await call("GET", "/tools")).json() as Array<{ name: string }>;
-      expect(availableTools.map(({ name }) => name)).toEqual(["current_time", "read_web_page", "list_files", "read_file"]);
+      expect(availableTools.map(({ name }) => name)).toEqual(["current_time", "read_web_page", "web_search", "list_files", "read_file"]);
       expect(await (await call("GET", "/memory/list")).json()).toEqual([{ scope: "general", key: "preference" }]);
       const { id } = await (await call("POST", "/agents", { name: "A", instructions: "x" })).json() as { id: string };
       expect(await (await call("PUT", "/twin/agent", { agentId: id })).json()).toEqual({ agentId: id });
       expect(await (await call("GET", "/twin/agent")).json()).toEqual({ agentId: id });
-      expect((await call("PUT", `/agents/${id}/tools`, { tools: ["current_time", "read_web_page"] })).status).toBe(200);
+      expect((await call("PUT", `/agents/${id}/tools`, { tools: ["current_time", "read_web_page", "web_search"] })).status).toBe(200);
       const permissions = await (await call("GET", `/agents/${id}/permissions`)).json() as { tools: Array<{ toolName: string; decision: string }> };
       expect(permissions.tools).toMatchObject([
         { toolName: "current_time", decision: "allow" },
         { toolName: "read_web_page", decision: "approval_required" },
+        { toolName: "web_search", decision: "approval_required" },
       ]);
       expect((await call("PUT", `/agents/${id}/permissions`, { tools: [
         { toolName: "current_time", decision: "allow" },
+        { toolName: "read_web_page", decision: "approval_required" },
+        { toolName: "web_search", decision: "allow" },
+      ] })).status).toBe(200);
+      expect((await call("PUT", `/agents/${id}/permissions`, { tools: [
+        { toolName: "current_time", decision: "allow" },
         { toolName: "read_web_page", decision: "allow" },
+        { toolName: "web_search", decision: "allow" },
       ] })).status).toBe(400);
       expect((await call("PUT", `/agents/${id}/tools`, { tools: ["rm"] })).status).toBe(400);
       expect((await call("DELETE", `/agents/${id}`)).status).toBe(204);
