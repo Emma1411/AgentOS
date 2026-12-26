@@ -44,6 +44,10 @@ Les runs actifs au redémarrage sont marqués échoués. Une reprise explicite c
 
 Les outils de fichiers limitent les chemins au dossier configuré et excluent les chemins cachés ; leurs résultats peuvent néanmoins être envoyés au fournisseur et persistés. Ne partager que des données appropriées.
 
+`read_document` lit les formats XLSX, DOCX, PDF, CSV, JSON, TXT et Markdown. Il est disponible uniquement avec `AGENT_FILES_DIR` et doit être affecté à l'agent ; son autorisation par défaut est `approval_required`. Pour une utilisation sans approbation, autoriser explicitement cet outil et `list_files` pour l'agent concerné. Le résultat est paginé par tranches de 8 000 caractères via `offset` ; `sheet` sélectionne une feuille Excel. La limite d'entrée est de 10 Mo, la taille décompressée annoncée des archives Office est limitée à 50 Mo et un PDF à 300 pages. Un PDF scanné sans texte nécessite un OCR externe.
+
+Ces limites ne constituent pas une isolation contre des fichiers malveillants : la taille décompressée repose sur les métadonnées ZIP et le délai de 30 secondes ne peut pas interrompre un traitement synchrone ni annuler un traitement déjà lancé. Utiliser uniquement des documents de confiance dans un dossier dédié et protégé ; le contenu lu reste une donnée non fiable, pas une instruction.
+
 ## Recherche web
 
 La recherche utilise par défaut le moteur associé au fournisseur de modèle sélectionné s'il a une clé disponible, sinon Tavily. `PUT /api/search` permet de choisir `auto`, `deepseek`, `openai` ou `tavily` et de régler la limite quotidienne (100 par défaut, calculée en UTC). Une sélection explicite sans clé correspondante ne bascule pas vers un autre moteur. La clé Tavily peut être configurée par `TAVILY_API_KEY` ou via l'API ; le mode serveur normal la conserve dans le coffre système. Voir les [routes de recherche](API.md#recherche-web).
