@@ -1,0 +1,14 @@
+{
+  "name": "agent-ia-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "prestart": "npm run build --prefix ../..",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

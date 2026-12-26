@@ -27,19 +27,25 @@ Voir le [guide d'installation](docs/INSTALLATION.md).
 
 ## Démarrage rapide
 
-Dans un premier terminal :
+Mode développement, dans deux terminaux depuis la racine :
 
 ```bash
 npm run dev --workspace @agent-ia/server
 ```
-
-Dans un second terminal :
 
 ```bash
 npm run dev --workspace @agent-ia/dashboard
 ```
 
 Ouvrir l'adresse indiquée par Vite, normalement <http://127.0.0.1:5173>. Le serveur démarre sans clé ; un fournisseur peut ensuite être configuré dans l'interface. Les appels réels peuvent être facturés.
+
+Mode compilé sur une origine unique :
+
+```bash
+npm start
+```
+
+Puis ouvrir <http://127.0.0.1:8787>. Pour la version bureau, voir le [guide d'installation](docs/INSTALLATION.md).
 
 ## Documentation
 
