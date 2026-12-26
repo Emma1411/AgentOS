@@ -399,9 +399,7 @@ export function createMonitoringServer(
             ownerAgentId,
             toolCall.function.name,
           );
-          const decision = toolCall.function.name === "read_web_page"
-            ? "approval_required"
-            : configuredDecision;
+          const decision = configuredDecision;
           if (decision === "allow") {
             writeAudit(
               store,
@@ -935,9 +933,7 @@ export function createMonitoringServer(
             agentId,
             tools: entry.agent.functions.map((tool) => ({
               toolName: tool.name,
-              decision: tool.name === "read_web_page"
-                ? "approval_required"
-                : byName.get(tool.name)?.decision ?? "deny",
+              decision: byName.get(tool.name)?.decision ?? "deny",
               updatedAt: byName.get(tool.name)?.updatedAt,
             })),
           });
@@ -980,13 +976,6 @@ export function createMonitoringServer(
         sendJson(response, 400, {
           error:
             "Chaque outil de l’agent doit avoir une décision valide unique.",
-        });
-        return;
-      }
-      if (body.tools.some((item: { toolName: string; decision: ToolDecision }) =>
-        item.toolName === "read_web_page" && item.decision !== "approval_required")) {
-        sendJson(response, 400, {
-          error: "La lecture web doit toujours demander une approbation.",
         });
         return;
       }

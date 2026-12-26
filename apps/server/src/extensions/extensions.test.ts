@@ -70,12 +70,12 @@ describe("outils et agents", () => {
       ]);
       expect((await call("PUT", `/agents/${id}/permissions`, { tools: [
         { toolName: "current_time", decision: "allow" },
-        { toolName: "read_web_page", decision: "approval_required" },
+        { toolName: "read_web_page", decision: "allow" },
         { toolName: "web_search", decision: "allow" },
       ] })).status).toBe(200);
       expect((await call("PUT", `/agents/${id}/permissions`, { tools: [
         { toolName: "current_time", decision: "allow" },
-        { toolName: "read_web_page", decision: "allow" },
+        { toolName: "unknown_tool", decision: "allow" },
         { toolName: "web_search", decision: "allow" },
       ] })).status).toBe(400);
       expect((await call("PUT", `/agents/${id}/tools`, { tools: ["rm"] })).status).toBe(400);
