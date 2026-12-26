@@ -1,4 +1,4 @@
-// Démarre le serveur compilé, écrit une donnée, redémarre et vérifie qu'elle existe encore.
+mets// Démarre le serveur compilé, écrit une donnée, redémarre et vérifie qu'elle existe encore.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";

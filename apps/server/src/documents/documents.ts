@@ -56,27 +56,32 @@ async function fromExcel(buffer: Buffer, sheet?: string): Promise<string> {
   return selected.map((s) => `## Feuille : ${s.sheet}\n${s.data.map((row) => row.map(cell).join(",")).join("\n")}`).join("\n\n");
 }
 
-function sanitizeHtmlToText(input: string): string {
-  const entities: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
-  let previous: string;
-  let current = input;
-  do {
-    previous = current;
-    current = current
-      .replace(/<\/p><\/t([dh])>/g, "</t$1>")
-      .replace(/<\/t[dh]>/g, " | ")
-      .replace(/<\/(p|tr|h[1-6]|li)>/g, "\n")
-      .replace(/<[^>]+>/g, "")
-      .replace(/&(lt|gt|quot|#39|amp);/g, (entity) => entities[entity] ?? entity);
-  } while (current !== previous);
-  return current.trim();
+const ENTITIES: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
+
+/**
+ * Convertit le HTML de mammoth en texte brut, en un seul passage : les balises sont
+ * séparées du texte au lieu d'être supprimées, et les entités ne sont décodées qu'une fois.
+ */
+export function htmlToPlainText(html: string): string {
+  let text = "";
+  for (const token of html.split(/(<[^<>]*>)/)) {
+    if (!token.startsWith("<")) {
+      text += token.replace(/&(?:lt|gt|quot|#39|amp);/g, (entity) => ENTITIES[entity]);
+    } else if (/^<\/t[dh]>$/.test(token)) {
+      // le paragraphe d'une cellule ne doit pas couper la ligne du tableau
+      text = `${text.replace(/\n$/, "")} | `;
+    } else if (/^<\/(p|tr|h[1-6]|li)>$/.test(token)) {
+      text += "\n";
+    }
+  }
+  return text.trim();
 }
 
 async function fromWord(buffer: Buffer): Promise<string> {
   checkArchive(buffer);
   const { default: mammoth } = await import("mammoth");
   const { value } = await mammoth.convertToHtml({ buffer }, { convertImage: mammoth.images.imgElement(async () => ({ src: "" })) });
-  return sanitizeHtmlToText(value);
+  return htmlToPlainText(value);
 }
 
 async function fromPdf(buffer: Buffer): Promise<string> {

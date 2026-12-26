@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { strToU8, zipSync } from "fflate";
 import { afterAll, describe, expect, it } from "vitest";
 import { toolCatalog } from "../extensions/tools.js";
-import { readDocument } from "./documents.js";
+import { htmlToPlainText, readDocument } from "./documents.js";
 
 const directory = mkdtempSync(join(tmpdir(), "documents-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -54,6 +54,10 @@ function pdf(text: string): string {
 }
 
 describe("lecture de documents", () => {
+  it("conserve le texte qui ressemble à du HTML", () => {
+    expect(htmlToPlainText("<p>a &lt; b &gt; c</p><p>&amp;lt;x&gt;</p>")).toBe("a < b > c\n&lt;x>");
+  });
+
   it("extrait les données d'Excel, Word et PDF", async () => {
     await expect(readDocument(write("a.xlsx", excel))).resolves.toContain('## Feuille : Prix\n"Acme, Inc",12');
     await expect(readDocument(write("a.xlsx", excel), { sheet: "Autre" })).rejects.toThrow("Prix");
