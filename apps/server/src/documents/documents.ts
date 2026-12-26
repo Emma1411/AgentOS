@@ -67,6 +67,7 @@ async function fromWord(buffer: Buffer): Promise<string> {
     .replace(/<\/(p|tr|h[1-6]|li)>/g, "\n")
     .replace(/<[^>]+>/g, "")
     .replace(/&(lt|gt|quot|#39|amp);/g, (entity) => entities[entity])
+    .replace(/<[^>]+>/g, "")
     .trim();
 }
 
