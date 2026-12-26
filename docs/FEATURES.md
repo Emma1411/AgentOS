@@ -4,7 +4,7 @@
 
 ## Dashboard disponible
 
-L'interface permet de configurer ou supprimer une clé de fournisseur, de consulter et créer des agents, de lancer un run avec nombre de tours et budgets facultatifs, puis de le mettre en pause, le reprendre ou l'arrêter. Elle affiche les résultats des runs suivis et les événements récents. Le fournisseur et le modèle par défaut sont configurables ; le modèle saisi à la création détermine aussi le fournisseur de l'agent.
+L'interface permet de configurer ou supprimer une clé de fournisseur, de consulter et créer des agents, de lancer un run avec nombre de tours et budgets facultatifs, puis de le mettre en pause, le reprendre ou l'arrêter. Elle affiche les résultats des runs suivis et les événements récents. Le fournisseur et le modèle par défaut sont configurables ; le modèle saisi à la création détermine aussi le fournisseur de l'agent. Elle est utilisable en développement avec Vite, servie par le serveur compilé sur une origine unique, ou affichée dans l'application Electron.
 
 Elle ne fournit pas d'écrans pour les fonctionnalités backend décrites ci-dessous : organisation, permissions et approbations, audit, missions, chat, mémoires, discussions, simulation, versions, surveillance ou Twin. Elle ne recharge pas l'historique complet après redémarrage et n'est pas un outil d'administration de production.
 

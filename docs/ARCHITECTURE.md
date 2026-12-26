@@ -4,12 +4,12 @@ Agent IA est une application expérimentale locale, personnelle et mono-utilisat
 
 ## Composants et flux
 
-1. Le dashboard React/Vite ([source](../apps/dashboard/src/App.tsx)) interroge l'API HTTP et s'abonne aux événements SSE. En développement, le proxy Vite transmet `/api` au serveur local ; ni le build statique ni `vite preview` ne fournissent ce proxy automatiquement.
+1. Le dashboard React/Vite ([source](../apps/dashboard/src/App.tsx)) interroge l'API HTTP et s'abonne aux événements SSE. En développement, le proxy Vite transmet `/api` au serveur local ; le mode compilé, lancé par `npm start` ou Electron, sert les assets et l'API sur la même origine. `vite preview` ne fournit pas le proxy automatiquement.
 2. Le serveur Node.js ([point d'entrée](../apps/server/src/server.ts)) écoute sur `127.0.0.1:8787` par défaut. Il compose les services métier, la configuration des fournisseurs et la persistance SQLite. Il n'y a pas d'authentification : ne pas exposer l'API au réseau ni à des utilisateurs non fiables.
 3. Le paquet [agents](../packages/agents/README.md) fournit le runtime générique `AgentRuntime`. La façade `MonitoringRuntime` employée par le serveur réutilise ce moteur ; elle maintient notamment registres, états et événements en mémoire. Un adaptateur relie le fournisseur configurable du serveur au contrat du moteur.
 4. Les fournisseurs OpenAI et DeepSeek utilisent une API compatible OpenAI. Leurs requêtes sortent du poste et peuvent être facturées ; une configuration ou un test de clé peut aussi contacter le fournisseur. Les clés sont gardées en mémoire ; celles enregistrées par configuration avec le serveur démarré par le script sont aussi placées dans le coffre système, pas dans SQLite ni dans le stockage navigateur. Une clé initiale d'environnement n'est pas automatiquement enregistrée dans le coffre ; son indisponibilité empêche l'enregistrement par configuration. Voir [fournisseurs et clés](PROVIDERS.md).
 
-Le dashboard n'expose qu'une partie des services backend. En particulier, il ne recharge pas l'historique persistant des runs : le flux SSE rejoue au plus les 100 derniers événements gardés en mémoire pendant la session du serveur. L'état affiché peut être incomplet ou périmé après une déconnexion.
+Le dashboard n'expose qu'une partie des services backend. En particulier, il ne recharge pas l'historique persistant des runs : le flux SSE rejoue au plus les 100 derniers événements gardés en mémoire pendant la session du serveur. L'état affiché peut être incomplet ou périmé après une déconnexion. L'application Electron est une enveloppe de bureau autour de ce même serveur et de cette interface ; elle ne remplace pas les services ni ne crée une seconde logique métier.
 
 ## Données, reprise et frontières
 

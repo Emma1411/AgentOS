@@ -54,6 +54,7 @@ import { handleSetup } from "./providers/setup.js";
 import { TwinService, handleTwin } from "./twin/twin.js";
 import { avatarUrl, isAvatar } from "./agents/avatar.js";
 import { handleExtensions, restoreTools, syncPersonas, withPersona } from "./extensions/extensions.js";
+import { serveDashboard } from "./web/static.js";
 
 const MAX_BODY_BYTES = 16_384;
 const MAX_FINISHED_RUNS = 100;
@@ -220,6 +221,7 @@ export function createMonitoringServer(
     store?: SqliteRunStore;
     modelFetch?: typeof fetch;
     filesDir?: string;
+    dashboardDir?: string;
   } = {},
 ) {
   const store = options.store ?? new SqliteRunStore();
@@ -570,6 +572,19 @@ export function createMonitoringServer(
       return;
     }
     const url = new URL(request.url ?? "/", "http://localhost");
+    if (
+      options.dashboardDir &&
+      !url.pathname.startsWith("/api/") &&
+      (request.method === "GET" || request.method === "HEAD")
+    ) {
+      await serveDashboard(
+        options.dashboardDir,
+        url.pathname,
+        response,
+        request.method === "HEAD",
+      );
+      return;
+    }
 
     if (request.method === "OPTIONS") {
       response.writeHead(204).end();
@@ -2066,6 +2081,41 @@ function createRuntime(
     undefined,
     memory,
   );
+}
+
+/** Démarre l'application complète : utilisé par « npm start » et par l'application de bureau. */
+export async function startApp(options: {
+  dbPath: string;
+  port: number;
+  dashboardDir?: string;
+  filesDir?: string;
+}) {
+  const store = new SqliteRunStore(options.dbPath);
+  const server = createMonitoringServer(createRuntime(new SystemCredentialStore(), store), {
+    store,
+    dashboardDir: options.dashboardDir,
+    filesDir: options.filesDir,
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(options.port, "127.0.0.1", resolve);
+    });
+  } catch (error) {
+    server.close();
+    store.close();
+    throw error;
+  }
+  const { port } = server.address() as AddressInfo;
+  const close = () =>
+    new Promise<void>((resolve) => {
+      server.close(() => {
+        store.close();
+        resolve();
+      });
+      server.closeAllConnections();
+    });
+  return { url: `http://127.0.0.1:${port}`, close };
 }
 
 if (

@@ -36,3 +36,25 @@ Arrêter les deux processus avec `Ctrl+C` dans leurs terminaux. Les données per
 Depuis la racine, `npm run check` enchaîne lint, vérification des types, tests et build. Chaque étape est également accessible séparément par `npm run lint`, `npm run typecheck`, `npm test` et `npm run build`. `npm run test:coverage` produit les mesures de couverture. Les tests ordinaires ne remplacent pas un [essai volontaire avec un fournisseur réel](PROVIDERS.md#essai-réel-volontaire).
 
 Pour les vérifications CI, les tests navigateur et la réparation de base, consulter [Qualité et intégration continue](quality-ci.md).
+
+## Mode application complète
+
+Pour servir l'interface compilée et l'API sous la même origine, depuis la racine :
+
+```powershell
+npm start
+```
+
+Cette commande construit le projet puis démarre le serveur local sur `127.0.0.1:8787` ; ouvrir <http://127.0.0.1:8787>. `PORT` permet de choisir un autre port et `DB_PATH` le fichier SQLite. Le mode de développement à deux processus décrit plus haut reste disponible.
+
+## Application de bureau
+
+Electron est volontairement hors des workspaces npm : son installation n'est pas requise pour développer le serveur ou le dashboard. Pour installer et lancer l'application de bureau :
+
+```powershell
+Set-Location apps/desktop
+npm install
+npm start
+```
+
+Le script `prestart` construit d'abord les workspaces du dépôt, puis Electron lance le serveur local et affiche son interface dans une fenêtre sécurisée. Les dépendances et le fichier de verrouillage dédiés sont dans `apps/desktop`. Les données SQLite sont placées dans le dossier de données utilisateur géré par Electron. La fermeture de la dernière fenêtre arrête le serveur embarqué.

@@ -4,11 +4,13 @@
   "version": "0.1.0",
   "description": "Espace de travail pour une bibliothèque d'orchestration d'agents et son tableau de bord.",
   "workspaces": [
-    "apps/*",
+    "apps/dashboard",
+    "apps/server",
     "packages/*"
   ],
   "scripts": {
     "build": "npm run build --workspace @agent-ia/agents && npm run build --workspace @agent-ia/server && npm run build --workspace @agent-ia/dashboard",
+    "start": "npm run build && node scripts/start.mjs",
     "lint": "npm run lint --workspaces --if-present",
     "pretypecheck": "npm run build --workspace @agent-ia/agents",
     "typecheck": "npm run typecheck --workspaces --if-present",

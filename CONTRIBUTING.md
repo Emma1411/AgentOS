@@ -4,7 +4,7 @@ Merci de contribuer ! Pour une évolution importante, décrivez d'abord le besoi
 
 ## Préparer son environnement
 
-Installez Node.js 22.13.0 ou supérieur et npm, puis installez les dépendances depuis la racine avec `npm ci`. Les instructions de lancement, les tests et la CI sont détaillés dans le [guide de développement](docs/DEVELOPMENT.md).
+Installez Node.js 22.13.0 ou supérieur et npm, puis installez les dépendances depuis la racine avec `npm ci`. Electron est hors des workspaces : son manifeste et son verrouillage séparé ne changent que pour contribuer à l'application de bureau. Les instructions de lancement, les tests et la CI sont détaillés dans le [guide de développement](docs/DEVELOPMENT.md).
 
 ## Proposer un changement
 
