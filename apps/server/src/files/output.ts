@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readFile, realpath, readdir, rename, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, open, realpath, readdir, rename, rm } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { readBytes } from "../documents/documents.js";
 import type { MissionService } from "../missions/missions.js";
 import { MissionError } from "../missions/missions.js";
 import { OUTPUT_TYPES, render } from "./formats.js";
@@ -199,12 +200,15 @@ export async function handleFiles(
     const segments = validateRelativePath(path);
     const directory = await ensureSafeDirectory(outputDir, [workspaceId, missionId]);
     const target = await safeFilePath(directory, segments);
-    const fileInfo = await stat(target);
-    if (fileInfo.size > MAX_FILE_BYTES) {
+    // taille vérifiée et contenu lu sur le même fichier ouvert
+    const content = await readBytes(target, MAX_FILE_BYTES).catch((error: unknown) => {
+      if (error instanceof Error && error.message === "Fichier trop volumineux.") return undefined;
+      throw error;
+    });
+    if (!content) {
       http.send(response, 413, { error: "Le fichier dépasse la taille maximale de téléchargement." });
       return true;
     }
-    const content = await readFile(target);
     const name = basename(target);
     response.writeHead(200, {
       "Content-Type": path.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream",
