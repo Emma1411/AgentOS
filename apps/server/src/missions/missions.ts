@@ -43,6 +43,8 @@ export interface Mission {
   error?: string
   sources?: Source[]
   unverifiedSources?: string[]
+  /** Fichiers produits pendant les tâches de la mission. */
+  files?: { path: string; size: number }[]
 }
 
 export class MissionError extends Error {
@@ -350,6 +352,7 @@ export class MissionService {
         messages: [{ role: 'user', content: prompt }],
         maxTurns: 6,
         executeTools: tools,
+        contextVariables: { workspaceId: mission.workspaceId, missionId: mission.id },
         signal,
         budget: {
           maxTotalTokens: tokens,
@@ -385,6 +388,19 @@ export class MissionService {
         known.add(source.url)
         mission.sources = [...(mission.sources ?? []), source]
       }
+      for (const message of result.messages as { role?: string; tool_name?: string; content?: unknown }[]) {
+        if (message.role !== 'tool' || !['create_file', 'replace_file'].includes(message.tool_name ?? '') || typeof message.content !== 'string') continue
+        try {
+          const file = JSON.parse(message.content) as { saved?: unknown; path?: unknown; size?: unknown }
+          if (file.saved === true && typeof file.path === 'string' && Number.isSafeInteger(file.size) && (file.size as number) >= 0) {
+            const files = mission.files ?? []
+            mission.files = [...files.filter((existing) => existing.path !== file.path), { path: file.path, size: file.size as number }]
+          }
+        } catch {
+          // Les réponses outil non-JSON ne sont pas des déclarations de livrable.
+        }
+      }
+      this.save(mission)
       const last = result.messages.at(-1) as { role?: string; content?: unknown } | undefined
       if (last?.role !== 'assistant' || typeof last.content !== 'string' || !last.content) {
         throw new Error('Réponse vide.')

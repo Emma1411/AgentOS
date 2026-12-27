@@ -28,6 +28,15 @@ Les clés ne sont pas enregistrées dans SQLite ni dans le stockage navigateur. 
 
 Les agents peuvent utiliser l'outil `web_search` lorsqu'il leur est affecté. Il accepte une requête de 1 à 1 000 caractères et retourne au plus cinq résultats. Les missions appliquent en plus `budget.maxSearches` (10 par défaut) ; le compteur `consumption.searches` est inclus dans l'objet de mission. Elles conservent les sources issues des résultats d'outils dans `sources`. `unverifiedSources` recense les URL présentes dans la synthèse qui ne figurent pas parmi ces sources ; ce contrôle ne garantit pas la véracité du contenu. `read_web_page` demande une approbation par défaut lors de son affectation, mais la décision peut être explicitement modifiée via les permissions par agent. Les préférences et le compteur quotidien sont enregistrés dans SQLite ; seule la clé Tavily est conservée dans le coffre système en mode serveur.
 
+## Fichiers livrables
+
+Lorsque `AGENT_OUTPUT_DIR` est configuré, `GET /api/tools` inclut `create_file` et `replace_file`. Il faut affecter les outils et choisir `allow` dans les permissions de l'agent exécutant **et** du coordinateur pour qu'une tâche de mission puisse les appeler ; les outils d'écriture ne sont jamais autorisés implicitement. `create_file` crée un fichier sans écrasement, tandis que `replace_file` ne fonctionne que pour un fichier régulier déjà existant. Les chemins sont relatifs au répertoire de la mission et les formats admis sont `.xlsx`, `.docx`, `.pdf`, `.csv`, `.json`, `.txt` et `.md`. Pour XLSX, fournir du CSV ; pour DOCX/PDF, un Markdown simple est interprété.
+
+- `GET /api/workspaces/<workspaceId>/missions/<missionId>/files` retourne la liste `{ path, size }` des livrables d'une mission existante.
+- `GET /api/workspaces/<workspaceId>/missions/<missionId>/files/download?path=<chemin-relatif>` télécharge un livrable en pièce jointe. `path` est obligatoire ; traversal, formats inconnus, liens symboliques et fichiers de plus de 8 Mo sont refusés. Chaque mission est limitée à 100 fichiers et à 1 Mo de contenu source par écriture.
+
+Le dossier disque est organisé sous `<AGENT_OUTPUT_DIR>/<workspaceId>/<missionId>/`. L'objet mission expose aussi `files`, qui est une liste des livrables confirmés par les outils. Protéger le dossier contre les accès locaux non autorisés ; les routes sont soumises aux mêmes limites d'accès local que le reste de l'API, sans authentification.
+
 ## Exécutions
 
 ### Démarrer et contrôler

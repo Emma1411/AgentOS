@@ -44,6 +44,7 @@ import {
 } from "./providers/credential-store.js";
 import { OrganizationService, handleOrganization } from "./organization/organization.js";
 import { MissionError, MissionService, handleMissions } from "./missions/missions.js";
+import { handleFiles } from "./files/output.js";
 import { updateAgent } from "./agents/agent-update.js";
 import { ChatService, handleChat } from "./chat/chat.js";
 import { CollectiveService, handleCollective } from "./collective/collective.js";
@@ -222,6 +223,7 @@ export function createMonitoringServer(
     store?: SqliteRunStore;
     modelFetch?: typeof fetch;
     filesDir?: string;
+    outputDir?: string;
     dashboardDir?: string;
     tavilyKey?: TavilyKey;
   } = {},
@@ -320,6 +322,7 @@ export function createMonitoringServer(
   });
   const toolOptions = {
     filesDir: options.filesDir ?? process.env.AGENT_FILES_DIR,
+    outputDir: options.outputDir ?? process.env.AGENT_OUTPUT_DIR,
     search: (query: string) => search.search(query),
   };
   restoreTools(store, runtime, toolOptions);
@@ -609,6 +612,7 @@ export function createMonitoringServer(
     if (await handleSimulation(request, response, url.pathname, simulation, { readJson, send: sendJson })) return;
     if (await handleCollective(request, response, url, collective, { readJson, send: sendJson })) return;
     if (await handleChat(request, response, url.pathname, chat, { readJson, send: sendJson })) return;
+    if (await handleFiles(request, response, url, toolOptions.outputDir, missions, { send: sendJson })) return;
     if (await handleMissions(request, response, url.pathname, missions, { readJson, send: sendJson })) return;
 
     if (await handleSearch(request, response, url.pathname, search, { readJson, send: sendJson })) return;
@@ -2094,12 +2098,14 @@ export async function startApp(options: {
   port: number;
   dashboardDir?: string;
   filesDir?: string;
+  outputDir?: string;
 }) {
   const store = new SqliteRunStore(options.dbPath);
   const server = createMonitoringServer(createRuntime(new SystemCredentialStore(), store), {
     store,
     dashboardDir: options.dashboardDir,
     filesDir: options.filesDir,
+    outputDir: options.outputDir,
     tavilyKey: new SystemTavilyKey(),
   });
   try {

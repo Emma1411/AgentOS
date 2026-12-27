@@ -37,6 +37,18 @@ describe("outils et agents", () => {
     expect(String(await web.func({ url: "https://example.com" })).length).toBeLessThanOrEqual(8_000);
   });
 
+  it("active les outils de sortie seulement avec un dossier dédié et les limite à la mission", async () => {
+    expect(toolCatalog().map(({ name }) => name)).not.toContain("create_file");
+    const catalog = toolCatalog({ outputDir: directory });
+    const create = catalog.find(({ name }) => name === "create_file")!;
+    const replace = catalog.find(({ name }) => name === "replace_file")!;
+    const context_variables = { workspaceId: "ws-tool-test", missionId: "mission-tool-test" };
+    const args = { path: "report.txt", content: "livrable", context_variables };
+    expect(JSON.parse(String(await create.func(args)))).toMatchObject({ saved: true, path: "report.txt", size: 8 });
+    await expect(create.func(args)).rejects.toThrow("existe déjà");
+    expect(JSON.parse(String(await replace.func({ ...args, content: "nouveau" })))).toMatchObject({ saved: true, path: "report.txt", size: 7 });
+  });
+
   it("ajoute le profil sans modifier les instructions enregistrées", () => {
     const agent = Object.assign(new Agent({ instructions: "base" }), { persona: "Rôle : QA" });
     expect(withPersona(agent).instructions).toBe("base\n\nRôle : QA");
@@ -46,7 +58,7 @@ describe("outils et agents", () => {
   it("attribue des outils puis supprime l'agent", async () => {
     const store = new SqliteRunStore();
     await store.set("general", "preference", "compact");
-    const server = createMonitoringServer(undefined, { store, filesDir: directory });
+    const server = createMonitoringServer(undefined, { store, filesDir: directory, outputDir: join(directory, "output") });
     process.env.PORT = "0";
     const { port } = await listenOnLoopback(server);
     const call = (method: string, path: string, body?: object) =>
@@ -56,7 +68,7 @@ describe("outils et agents", () => {
       });
     try {
       const availableTools = await (await call("GET", "/tools")).json() as Array<{ name: string }>;
-      expect(availableTools.map(({ name }) => name)).toEqual(["current_time", "read_web_page", "web_search", "list_files", "read_file", "read_document"]);
+      expect(availableTools.map(({ name }) => name)).toEqual(["current_time", "read_web_page", "web_search", "list_files", "read_file", "read_document", "create_file", "replace_file"]);
       expect(await (await call("GET", "/memory/list")).json()).toEqual([{ scope: "general", key: "preference" }]);
       const { id } = await (await call("POST", "/agents", { name: "A", instructions: "x" })).json() as { id: string };
       expect(await (await call("PUT", "/twin/agent", { agentId: id })).json()).toEqual({ agentId: id });
