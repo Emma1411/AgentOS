@@ -47,6 +47,8 @@ export interface Mission {
   consumption: { tokens: number; toolCalls: number; searches?: number }
   status: MissionStatus
   tasks: Task[]
+  /** Toutes les exécutions de la mission : plan, tâches et synthèse. */
+  runIds?: string[]
   /** Temps d'exécution cumulé, hors attente et pause. */
   elapsedMs?: number
   pauseRequested?: boolean
@@ -414,6 +416,8 @@ export class MissionService {
     if (duration <= 0) throw new BudgetExceededError('duration')
     const runId = randomUUID()
     task?.runIds.push(runId)
+    mission.runIds = [...(mission.runIds ?? []), runId]
+    this.save(mission)
     try {
       const result = await this.runtime.run({
         agentId,
