@@ -17,14 +17,25 @@ export function withPersona(agent: Agent): Agent {
 }
 
 export function syncPersonas(store: SqliteRunStore, runtime: MonitoringRuntime): void {
-  const rows = store.connection.prepare("SELECT agent_id, role, specialty, personality FROM agent_profiles").all();
+  const db = store.connection;
+  const rows = db.prepare("SELECT agent_id, role, specialty, personality FROM agent_profiles").all();
   const profiles = new Map(rows.map((row) => [String(row.agent_id), row]));
+  const setting = db.prepare("SELECT data FROM settings WHERE id = ?");
+  const read = (id: string) => {
+    const row = setting.get(id);
+    return row ? JSON.parse(String(row.data)) : undefined;
+  };
   for (const { id, agent } of runtime.listAgents()) {
     const profile = profiles.get(id);
-    (agent as RichAgent).persona = profile
+    const lines = profile
       ? [["Rôle", profile.role], ["Spécialité", profile.specialty], ["Personnalité", profile.personality]]
-        .filter(([, value]) => value).map(([label, value]) => `${label} : ${value}`).join("\n")
-      : undefined;
+        .filter(([, value]) => value).map(([label, value]) => `${label} : ${value}`)
+      : [];
+    for (const skillId of (read(`agent-skills:${id}`) ?? []) as string[]) {
+      const skill = read(`template:${skillId}`) as { kind: string; name: string; instructions: string } | undefined;
+      if (skill?.kind === "skill") lines.push(`Compétence « ${skill.name} » : ${skill.instructions}`);
+    }
+    (agent as RichAgent).persona = lines.length ? lines.join("\n") : undefined;
   }
 }
 
@@ -144,6 +155,7 @@ export async function handleExtensions(
     db.prepare("DELETE FROM agent_profiles WHERE agent_id = ?").run(id);
     db.prepare("DELETE FROM agent_versions WHERE agent_id = ?").run(id);
     db.prepare("DELETE FROM tool_policies WHERE agent_id = ?").run(id);
+    db.prepare("DELETE FROM settings WHERE id = ?").run(`agent-skills:${id}`);
     db.prepare("DELETE FROM agents WHERE id = ?").run(id);
     db.exec("COMMIT");
   } catch (error) {

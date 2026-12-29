@@ -120,7 +120,7 @@ export class WorkflowService {
   }
 
   /** Le plan fourni est figé ; la replification ne peut contourner une validation. */
-  run(workspaceId: string, id: string, input: Record<string, unknown>): Mission {
+  run(workspaceId: string, id: string, input: Record<string, unknown>, deferPump = false): Mission {
     const workflow = this.get(workspaceId, id);
     this.checkAgents(workspaceId, workflow.steps);
     const rawValues = input.inputs ?? {};
@@ -140,7 +140,7 @@ export class WorkflowService {
       coordinatorId: input.coordinatorId,
       budget: { ...budget, maxReplans: 0 },
     }, tasks);
-    return this.missions.start(workspaceId, mission.id);
+    return this.missions.start(workspaceId, mission.id, deferPump);
   }
 
   private checkAgents(workspaceId: string, steps: Step[]): void {

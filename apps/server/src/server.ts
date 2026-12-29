@@ -51,6 +51,8 @@ import { CollectiveService, handleCollective } from "./collective/collective.js"
 import { KnowledgeService, handleKnowledge } from "./knowledge/knowledge.js";
 import { WorkflowService, handleWorkflows } from "./workflows/workflows.js";
 import { UsageService, handleUsage } from "./usage/usage.js";
+import { ScheduleService, handleSchedules } from "./schedules/schedules.js";
+import { LibraryService, handleLibrary } from "./library/library.js";
 import { SimulationService, handleSimulation } from "./simulation/simulation.js";
 import { EvolutionService, handleEvolution } from "./evolution/evolution.js";
 import { MonitoringService, handleMonitoring } from "./monitoring/monitoring.js";
@@ -331,6 +333,8 @@ export function createMonitoringServer(
   const usageSummary = new UsageService(store);
   const workflows = new WorkflowService(store, missions);
   const knowledge = new KnowledgeService(store, collective, missions, toolOptions.filesDir);
+  const schedules = new ScheduleService(store, missions, workflows);
+  const library = new LibraryService(store, missions);
   restoreTools(store, runtime, toolOptions);
   syncPersonas(store, runtime);
   const unsubscribe = runtime.eventStore.subscribe((event) => {
@@ -616,6 +620,10 @@ export function createMonitoringServer(
     if (await handleMonitoring(request, response, url.pathname, monitoring, { readJson, send: sendJson })) return;
     if (await handleEvolution(request, response, url.pathname, evolution, { readJson, send: sendJson })) return;
     if (await handleSimulation(request, response, url.pathname, simulation, { readJson, send: sendJson })) return;
+    if (await handleSchedules(request, response, url.pathname, schedules, { readJson, send: sendJson })) return;
+    if (await handleLibrary(request, response, url, library, {
+      readJson, send: sendJson, changed: () => syncPersonas(store, runtime),
+    })) return;
     if (await handleUsage(request, response, url, usageSummary, { readJson, send: sendJson })) return;
     if (await handleWorkflows(request, response, url.pathname, workflows, { readJson, send: sendJson })) return;
     if (await handleKnowledge(request, response, url, knowledge, { readJson, send: sendJson })) return;
@@ -1751,9 +1759,11 @@ export function createMonitoringServer(
     sendJson(response, 404, { error: "Route introuvable." });
   });
   monitoring.startScheduler();
+  schedules.start();
   server.once("close", () => {
     missions.shutdown();
     monitoring.stopScheduler();
+    schedules.stop();
     serverClosed = true;
     unsubscribe();
     for (const [approvalId, waiter] of approvalWaiters) {
