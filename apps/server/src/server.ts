@@ -49,6 +49,7 @@ import { updateAgent } from "./agents/agent-update.js";
 import { ChatService, handleChat } from "./chat/chat.js";
 import { CollectiveService, handleCollective } from "./collective/collective.js";
 import { KnowledgeService, handleKnowledge } from "./knowledge/knowledge.js";
+import { WorkflowService, handleWorkflows } from "./workflows/workflows.js";
 import { SimulationService, handleSimulation } from "./simulation/simulation.js";
 import { EvolutionService, handleEvolution } from "./evolution/evolution.js";
 import { MonitoringService, handleMonitoring } from "./monitoring/monitoring.js";
@@ -326,6 +327,7 @@ export function createMonitoringServer(
     outputDir: options.outputDir ?? process.env.AGENT_OUTPUT_DIR,
     search: (query: string) => search.search(query),
   };
+  const workflows = new WorkflowService(store, missions);
   const knowledge = new KnowledgeService(store, collective, missions, toolOptions.filesDir);
   restoreTools(store, runtime, toolOptions);
   syncPersonas(store, runtime);
@@ -612,6 +614,7 @@ export function createMonitoringServer(
     if (await handleMonitoring(request, response, url.pathname, monitoring, { readJson, send: sendJson })) return;
     if (await handleEvolution(request, response, url.pathname, evolution, { readJson, send: sendJson })) return;
     if (await handleSimulation(request, response, url.pathname, simulation, { readJson, send: sendJson })) return;
+    if (await handleWorkflows(request, response, url.pathname, workflows, { readJson, send: sendJson })) return;
     if (await handleKnowledge(request, response, url, knowledge, { readJson, send: sendJson })) return;
     if (await handleCollective(request, response, url, collective, { readJson, send: sendJson })) return;
     if (await handleChat(request, response, url.pathname, chat, { readJson, send: sendJson })) return;

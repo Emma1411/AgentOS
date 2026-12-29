@@ -29,6 +29,11 @@ export interface Task {
   sideEffect?: string
   /** Tâche abandonnée, reprise autrement par un nouveau plan. */
   replaced?: boolean
+  condition?: { step: string; contains?: string; notContains?: string }
+  requiresApproval?: boolean
+  approved?: boolean
+  /** Écartée par une condition : ce n'est pas un échec. */
+  notNeeded?: boolean
 }
 
 export interface Mission {
@@ -198,6 +203,15 @@ export class MissionService {
   resume(workspaceId: string, id: string, input: Record<string, unknown> = {}): Mission {
     const mission = this.get(workspaceId, id)
     if (mission.status !== 'paused') throw new MissionError(409, 'Cette mission n’est pas en pause.')
+    const waiting = mission.tasks.find((task) => task.status === 'pending' && task.requiresApproval && !task.approved && task.error === 'En attente de validation.')
+    if (waiting) {
+      if (typeof input.approve !== 'boolean') {
+        throw new MissionError(409, `Précisez approve : true ou false pour l’étape « ${waiting.key} ».`)
+      }
+      if (!input.approve) return this.cancel(workspaceId, id)
+      waiting.approved = true
+      delete waiting.error
+    }
     const uncertain = mission.tasks.filter((task) => task.status === 'pending' && task.sideEffect)
     if (uncertain.length && typeof input.retry !== 'boolean') {
       throw new MissionError(409, 'Précisez retry : true pour relancer la tâche interrompue, false pour l’ignorer.')
@@ -217,7 +231,9 @@ export class MissionService {
   cancel(workspaceId: string, id: string): Mission {
     const mission = this.get(workspaceId, id)
     const running = this.active.get(id)
-    if (running) {
+    if (mission.status === 'paused') {
+      this.save({ ...mission, status: 'cancelled' })
+    } else if (running) {
       running.controller.abort(new Error('Mission annulée'))
     } else if (['draft', 'queued', 'paused'].includes(mission.status)) {
       this.save({ ...mission, status: 'cancelled' })
@@ -262,8 +278,8 @@ export class MissionService {
       this.ask(mission, agentId, prompt, tools, signal, startedAt, task)
     try {
       const members = this.members(mission.workspaceId).filter((m) => m.agentId !== mission.coordinatorId)
-      if (members.length === 0) throw new Error('Aucun agent disponible pour la délégation.')
       if (mission.tasks.length === 0) {
+        if (members.length === 0) throw new Error('Aucun agent disponible pour la délégation.')
         const plan = await ask(mission.coordinatorId, [
           'Découpe la mission en tâches et assigne chacune à un agent de la liste.',
           'Réponds uniquement avec ce JSON : {"tasks":[{"key":"t1","agentId":"...","description":"...","dependsOn":[]}]}',
@@ -287,11 +303,30 @@ export class MissionService {
             return
           }
           const dependencies = task.dependsOn.map((key) => mission.tasks.find((t) => t.key === key)!)
-          if (dependencies.some((t) => t.status !== 'completed')) {
+          if (dependencies.some((t) => t.status !== 'completed' && !t.notNeeded)) {
             task.status = 'skipped'
             task.error = 'Une tâche requise a échoué.'
             this.save(mission)
             continue
+          }
+          const condition = task.condition
+          const source = condition && dependencies.find((t) => t.key === condition.step)?.result?.toLowerCase()
+          const unmet = source !== undefined && condition !== undefined &&
+            (condition.contains !== undefined
+              ? !source.includes(condition.contains.toLowerCase())
+              : source.includes(condition.notContains!.toLowerCase()))
+          if (unmet || dependencies.some((t) => t.notNeeded)) {
+            task.status = 'skipped'
+            task.notNeeded = true
+            this.save(mission)
+            continue
+          }
+          if (task.requiresApproval && !task.approved) {
+            settle()
+            mission.status = 'paused'
+            task.error = 'En attente de validation.'
+            this.save(mission)
+            return
           }
           task.status = 'running'
           const memory = recall(this.store, mission.workspaceId, task.agentId, `${mission.objective} ${task.description}`)
@@ -334,7 +369,7 @@ export class MissionService {
         }
       } while (await this.replan(mission, members, ask))
 
-      const current = mission.tasks.filter((t) => !t.replaced)
+      const current = mission.tasks.filter((t) => !t.replaced && !t.notNeeded)
       const succeeded = current.filter((t) => t.status === 'completed').length
       if (succeeded === 0) throw new Error('Toutes les tâches ont échoué.')
       mission.result = await ask(mission.coordinatorId, [
@@ -481,7 +516,7 @@ export class MissionService {
       if (task.sideEffect || task.dependsOn.some((key) => excluded.has(key))) excluded.add(task.key)
     }
     const failed = mission.tasks.filter((t) =>
-      !t.replaced && !excluded.has(t.key) && (t.status === 'failed' || t.status === 'skipped'))
+      !t.replaced && !t.notNeeded && !excluded.has(t.key) && (t.status === 'failed' || t.status === 'skipped'))
     const room = MAX_TASKS * 2 - mission.tasks.length
     if (!failed.length || room < 1) return false
 
