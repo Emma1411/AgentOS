@@ -46,6 +46,14 @@ Le dossier disque est organisé sous `<AGENT_OUTPUT_DIR>/<workspaceId>/<missionI
 
 Chaque tâche reçoit au plus quatre passages pertinents, dans la limite de 6 000 caractères, visibles par son équipe ou par tout le workspace. Le modèle est invité à citer leurs sources, sans garantie qu'il le fasse correctement ; la mission expose les identifiants et sources fournis dans `knowledge`. Les passages sont des données non fiables, et leur contenu peut être envoyé au fournisseur de modèle. **La portée filtre l'injection directe, pas la diffusion des résultats** : les réponses des tâches peuvent être transmises à d'autres agents, au coordinateur et aux utilisateurs de l'API. Les workspaces et équipes ne constituent pas des frontières de sécurité ; ne pas y stocker de données dont ces destinataires ne doivent pas prendre connaissance.
 
+## Workflows
+
+- `GET`/`POST /api/workspaces/<workspaceId>/workflows` liste ou crée les définitions ; `GET`, `PUT` et `DELETE .../workflows/<id>` les consultent, remplacent ou suppriment. `POST .../workflows/<id>/duplicate` crée une copie.
+- Une définition comprend `name`, `inputs` (noms uniques) et `steps` (1 à 16 étapes). Chaque étape possède `key`, `agentId`, `description` et éventuellement `dependsOn`, `condition` et `requiresApproval`. Les dépendances doivent précéder l'étape. La description peut insérer une entrée déclarée sous la forme `{{nom}}`.
+- `condition` contient `step`, qui doit être une dépendance, et exactement un de `contains` ou `notContains`. La comparaison est insensible à la casse. Une branche dont la condition est fausse et ses descendantes sont ignorées sans compter comme échecs.
+- `POST .../workflows/<id>/run` accepte `coordinatorId`, `inputs` et éventuellement `budget`, et retourne une mission. Son plan est figé et `maxReplans` est forcé à zéro. Les permissions d'outils habituelles des missions restent applicables.
+- Une étape `requiresApproval: true` met la mission en pause avant son exécution. `POST .../missions/<missionId>/resume` avec `{"approve":true}` autorise l'étape ; `{"approve":false}` annule la mission. La validation est persistée, y compris après redémarrage, mais ne confère pas d'autorisation d'outil. Les corps de toutes les actions POST/PUT sont des objets JSON.
+
 ## Exécutions
 
 ### Démarrer et contrôler
