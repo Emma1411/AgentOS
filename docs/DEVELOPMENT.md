@@ -15,7 +15,7 @@ Dans un autre terminal, depuis la racine :
 npm run dev --workspace @agent-ia/dashboard
 ```
 
-Ouvrir l'adresse locale indiquée par Vite, normalement `http://127.0.0.1:5173`. Le serveur écoute par défaut sur `127.0.0.1:8787` ; le proxy Vite cible ce port. `PORT` change le port serveur mais ne reconfigure pas automatiquement ce proxy. Le serveur démarre sans clé ; le panneau fournisseur permet de la configurer. Variables utiles : `DB_PATH` pour la base, `MODEL_PROVIDER`, `MODEL_NAME`, `LLM_API_KEY` (ou `OPENAI_API_KEY` pour OpenAI), `AGENT_FILES_DIR` pour activer les outils de fichiers, `MISSION_CONCURRENCY` pour la concurrence des missions. Voir les guides [installation](INSTALLATION.md), [configuration](CONFIGURATION.md), [fournisseurs](PROVIDERS.md) et [base de données](DATABASE.md) pour les détails et précautions.
+Ouvrir l'adresse locale indiquée par Vite, normalement `http://127.0.0.1:5173`. Le serveur écoute par défaut sur `127.0.0.1:8787` ; le proxy Vite cible ce port. `PORT` change le port serveur mais ne reconfigure pas automatiquement ce proxy. Le serveur démarre sans clé ; le panneau fournisseur permet de la configurer. Variables utiles : `DB_PATH` pour la base, `MODEL_PROVIDER`, `MODEL_NAME`, `LLM_API_KEY` (ou `OPENAI_API_KEY` pour OpenAI), `AGENT_FILES_DIR` pour activer les outils de lecture, `AGENT_OUTPUT_DIR` pour activer la production de livrables, `MISSION_CONCURRENCY` pour la concurrence des missions. Voir les guides [installation](INSTALLATION.md), [configuration](CONFIGURATION.md), [fournisseurs](PROVIDERS.md) et [base de données](DATABASE.md) pour les détails et précautions.
 
 ## Commandes de contrôle
 

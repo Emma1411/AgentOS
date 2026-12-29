@@ -3,6 +3,7 @@ import { resolve, sep } from "node:path";
 import type { AgentFunction } from "@agent-ia/agents";
 import { readBytes, readDocument } from "../documents/documents.js";
 import { safeFetch, type Fetcher } from "../monitoring/monitoring.js";
+import { writeOutput } from "../files/output.js";
 
 const MAX_TEXT = 8_000;
 const MAX_FILE_BYTES = 200_000;
@@ -13,6 +14,8 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(["current_time", "re
 export interface ToolOptions {
   /** Dossier que les agents peuvent lire. Sans lui, les outils de fichiers n'existent pas. */
   filesDir?: string;
+  /** Dossier où les agents peuvent déposer les livrables de mission. */
+  outputDir?: string;
   fetcher?: Fetcher;
   search?: (query: string) => Promise<object>;
 }
@@ -46,7 +49,7 @@ export function htmlToText(html: string): string {
     .trim();
 }
 
-export function toolCatalog({ filesDir, fetcher = safeFetch, search }: ToolOptions = {}): AgentFunction[] {
+export function toolCatalog({ filesDir, outputDir, fetcher = safeFetch, search }: ToolOptions = {}): AgentFunction[] {
   const catalog = [
     tool("current_time", "Donne la date et l'heure actuelles (UTC).", {}, async () => new Date().toISOString()),
     tool(
@@ -104,6 +107,25 @@ export function toolCatalog({ filesDir, fetcher = safeFetch, search }: ToolOptio
           }
         },
       ),
+    );
+  }
+  if (outputDir) {
+    const outputParameters = {
+      path: { type: "string", required: true, description: "Chemin du livrable relatif au dossier de la mission. Formats : xlsx, docx, pdf, csv, json, txt ou md." },
+      content: { type: "string", required: true, description: "Contenu du fichier ; CSV requis pour xlsx, Markdown simple pour docx et pdf." },
+      context_variables: { type: "object", required: false, description: "Contexte d'exécution interne." },
+    };
+    const save = (replace: boolean) => async (args: Record<string, unknown>) => {
+      const context = args.context_variables;
+      const variables = context && typeof context === "object" ? context as Record<string, unknown> : {};
+      const workspaceId = String(variables.workspaceId ?? "");
+      const missionId = String(variables.missionId ?? "");
+      const file = await writeOutput(outputDir, workspaceId, missionId, String(args.path), String(args.content), replace);
+      return JSON.stringify({ saved: true, ...file });
+    };
+    catalog.push(
+      tool("create_file", "Crée un livrable dans le dossier de sortie de cette mission, sans jamais écraser un fichier existant.", outputParameters, save(false)),
+      tool("replace_file", "Remplace explicitement un livrable existant de cette mission.", outputParameters, save(true)),
     );
   }
   return catalog;
