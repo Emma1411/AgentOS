@@ -54,6 +54,19 @@ Chaque tâche reçoit au plus quatre passages pertinents, dans la limite de 6 00
 - `POST .../workflows/<id>/run` accepte `coordinatorId`, `inputs` et éventuellement `budget`, et retourne une mission. Son plan est figé et `maxReplans` est forcé à zéro. Les permissions d'outils habituelles des missions restent applicables.
 - Une étape `requiresApproval: true` met la mission en pause avant son exécution. `POST .../missions/<missionId>/resume` avec `{"approve":true}` autorise l'étape ; `{"approve":false}` annule la mission. La validation est persistée, y compris après redémarrage, mais ne confère pas d'autorisation d'outil. Les corps de toutes les actions POST/PUT sont des objets JSON.
 
+## Planifications
+
+- `GET`/`POST /api/workspaces/<workspaceId>/schedules` liste ou crée les planifications ; `PATCH .../schedules/<id>` avec `{"enabled":false}` ou `true` les désactive ou réactive, et `DELETE` les supprime.
+- À la création, fournir `name`, un `trigger` et une `target`. Les déclencheurs sont `{"type":"once","at":"2026-12-31T12:00:00Z"}`, `{"type":"interval","minutes":60}` (5 à 43 200 minutes), `{"type":"daily","time":"09:00"}` (heure locale du serveur) ou `{"type":"alert","watchId":"…"}`. La cible est `{"type":"mission","objective":"…","coordinatorId":"…","budget":{...}}` ou `{"type":"workflow","workflowId":"…","coordinatorId":"…","inputs":{...},"budget":{...}}`. `budget` et `inputs` sont facultatifs selon la cible.
+- Le serveur vérifie les échéances toutes les 30 secondes. Une planification ponctuelle est désactivée après lancement ; les occurrences temporelles manquées ne s'empilent pas. Chaque nouvelle alerte persistée est traitée au rythme d'une par passage ; les alertes antérieures à la création sont ignorées. Les alertes arrivées pendant une désactivation restent à traiter. Réactiver un intervalle ou une heure quotidienne repart de l'instant présent.
+- La mission mise en file et l'avancement de l'échéance sont enregistrés ensemble avant le démarrage effectif ; ce n'est pas une garantie d'exécution ou d'effet externe exactement une fois. Si le fournisseur n'est pas configuré, la planification reste due et sera réessayée ; les autres erreurs sont exposées dans `lastError` et l'échéance est consommée. Les missions peuvent entraîner des appels facturables et restent soumises aux budgets et permissions habituels. Le serveur doit être actif ; les passages à l'heure d'été suivent le calendrier local JavaScript.
+
+## Bibliothèque
+
+- `GET /api/templates?kind=skill` liste les modèles globaux ; `POST /api/templates` crée un modèle `agent` ou `skill` avec `name` et `instructions`, ou `mission` avec `name`, `objective` et un `budget` facultatif. `DELETE /api/templates/<id>` supprime un modèle.
+- `POST /api/templates/<id>/mission` accepte `workspaceId`, `coordinatorId` et `inputs` pour remplacer les champs `{{nom}}` de l'objectif et crée une mission en brouillon. Les modèles d'agent sont enregistrés mais ne créent pas automatiquement d'agent.
+- `GET`/`PUT /api/agents/<id>/skills` consulte ou remplace la liste `skills` d'identifiants de compétences, limitée à cinq sans doublon. Leurs instructions sont ajoutées au persona envoyé au modèle sans modifier les instructions enregistrées. Supprimer une compétence retire ses affectations. Les modèles et compétences sont globaux et leurs instructions peuvent être transmises aux fournisseurs : ne pas y placer de secrets ni de contenu non fiable.
+
 ## Exécutions
 
 ### Démarrer et contrôler

@@ -178,12 +178,13 @@ export class MissionService {
     return JSON.parse(String(row.data))
   }
 
-  start(workspaceId: string, id: string): Mission {
+  start(workspaceId: string, id: string, deferPump = false): Mission {
     const mission = this.get(workspaceId, id)
     if (mission.status !== 'draft') throw new MissionError(409, 'Seule une mission en brouillon peut être lancée.')
     if (!this.hooks.ready()) throw new MissionError(503, 'Aucun fournisseur de modèle configuré.')
     this.save({ ...mission, status: 'queued' })
-    this.pump()
+    if (deferPump) queueMicrotask(() => this.pump())
+    else this.pump()
     return this.get(workspaceId, id)
   }
 
