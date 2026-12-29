@@ -37,6 +37,15 @@ Lorsque `AGENT_OUTPUT_DIR` est configuré, `GET /api/tools` inclut `create_file`
 
 Le dossier disque est organisé sous `<AGENT_OUTPUT_DIR>/<workspaceId>/<missionId>/`. L'objet mission expose aussi `files`, qui est une liste des livrables confirmés par les outils. Protéger le dossier contre les accès locaux non autorisés ; les routes sont soumises aux mêmes limites d'accès local que le reste de l'API, sans authentification.
 
+## Connaissances des missions
+
+- `POST /api/workspaces/<workspaceId>/knowledge/import` accepte `{"path":"tarifs.txt","teamId":null}` : le chemin désigne un document du dossier `AGENT_FILES_DIR`. Les formats et limites de lecture des documents s'appliquent ; le document est découpé en 50 passages de 3 500 caractères au maximum. Un réimport remplace atomiquement les passages de ce chemin et de cette même portée. La réponse contient `source` et `chunks`.
+- `GET /api/workspaces/<workspaceId>/knowledge/search?q=<texte>&teamId=<équipe>` renvoie au plus dix passages pertinents de la portée générale et, si fournie, de l'équipe. Sans équipe, seuls les passages généraux sont retournés.
+- `POST /api/workspaces/<workspaceId>/knowledge/<id>/share` accepte `{"teamId":null}` pour rendre un passage général ou l'identifiant d'une équipe du workspace pour le restreindre.
+- `POST /api/workspaces/<workspaceId>/knowledge/from-mission` accepte `{"missionId":"…","teamId":null}` et mémorise explicitement le résultat d'une mission terminée ou partielle. L'opération est idempotente par mission et portée. Aucune découverte de mission n'est mémorisée automatiquement.
+
+Chaque tâche reçoit au plus quatre passages pertinents, dans la limite de 6 000 caractères, visibles par son équipe ou par tout le workspace. Le modèle est invité à citer leurs sources, sans garantie qu'il le fasse correctement ; la mission expose les identifiants et sources fournis dans `knowledge`. Les passages sont des données non fiables, et leur contenu peut être envoyé au fournisseur de modèle. **La portée filtre l'injection directe, pas la diffusion des résultats** : les réponses des tâches peuvent être transmises à d'autres agents, au coordinateur et aux utilisateurs de l'API. Les workspaces et équipes ne constituent pas des frontières de sécurité ; ne pas y stocker de données dont ces destinataires ne doivent pas prendre connaissance.
+
 ## Exécutions
 
 ### Démarrer et contrôler

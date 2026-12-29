@@ -115,20 +115,25 @@ async function extract(path: string, sheet?: string): Promise<string> {
   }
 }
 
-/** Renvoie un extrait et indique comment obtenir la suite. */
-export async function readDocument(path: string, options: { offset?: number; sheet?: string } = {}): Promise<string> {
-  const offset = options.offset ?? 0;
-  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("offset invalide.");
+/** Extrait le document complet avec la même limite de temps que l'outil de lecture. */
+export async function extractDocument(path: string, sheet?: string): Promise<string> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("Lecture trop longue.")), TIMEOUT_MS);
   });
   try {
-    const text = await Promise.race([extract(path, options.sheet), timeout]);
-    const end = Math.min(offset + PAGE_CHARS, text.length);
-    const more = end < text.length ? ` Pour la suite : offset=${end}.` : "";
-    return `[Caractères ${offset} à ${end} sur ${text.length}.${more}]\n${text.slice(offset, end)}`;
+    return await Promise.race([extract(path, sheet), timeout]);
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Renvoie un extrait et indique comment obtenir la suite. */
+export async function readDocument(path: string, options: { offset?: number; sheet?: string } = {}): Promise<string> {
+  const offset = options.offset ?? 0;
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("offset invalide.");
+  const text = await extractDocument(path, options.sheet);
+  const end = Math.min(offset + PAGE_CHARS, text.length);
+  const more = end < text.length ? ` Pour la suite : offset=${end}.` : "";
+  return `[Caractères ${offset} à ${end} sur ${text.length}.${more}]\n${text.slice(offset, end)}`;
 }
