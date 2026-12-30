@@ -51,6 +51,7 @@ import { CollectiveService, handleCollective } from "./collective/collective.js"
 import { KnowledgeService, handleKnowledge } from "./knowledge/knowledge.js";
 import { WorkflowService, handleWorkflows } from "./workflows/workflows.js";
 import { UsageService, handleUsage } from "./usage/usage.js";
+import { SupervisionService, handleSupervision } from "./supervision/supervision.js";
 import { ScheduleService, handleSchedules } from "./schedules/schedules.js";
 import { LibraryService, handleLibrary } from "./library/library.js";
 import { SimulationService, handleSimulation } from "./simulation/simulation.js";
@@ -331,6 +332,7 @@ export function createMonitoringServer(
     search: (query: string) => search.search(query),
   };
   const usageSummary = new UsageService(store);
+  const supervision = new SupervisionService(store);
   const workflows = new WorkflowService(store, missions);
   const knowledge = new KnowledgeService(store, collective, missions, toolOptions.filesDir);
   const schedules = new ScheduleService(store, missions, workflows);
@@ -620,6 +622,7 @@ export function createMonitoringServer(
     if (await handleMonitoring(request, response, url.pathname, monitoring, { readJson, send: sendJson })) return;
     if (await handleEvolution(request, response, url.pathname, evolution, { readJson, send: sendJson })) return;
     if (await handleSimulation(request, response, url.pathname, simulation, { readJson, send: sendJson })) return;
+    if (await handleSupervision(request, response, url, supervision, { send: sendJson })) return;
     if (await handleSchedules(request, response, url.pathname, schedules, { readJson, send: sendJson })) return;
     if (await handleLibrary(request, response, url, library, {
       readJson, send: sendJson, changed: () => syncPersonas(store, runtime),
@@ -1609,6 +1612,7 @@ export function createMonitoringServer(
       }
       try {
         store.saveRecoveryRun({ runId, status: "running" }, recoveryCheckpoint);
+        supervision.linkRecovery(runId, recovery[1]);
       } catch {
         sendJson(response, 503, {
           error: "Enregistrement de l’exécution impossible.",
