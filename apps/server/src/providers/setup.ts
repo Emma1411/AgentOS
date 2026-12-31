@@ -1,21 +1,27 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isProviderId, listModels, validKey, type ModelProviderId } from "./providers.js";
+import { isProviderId, listModels, PROVIDERS, validKey, type ModelProviderId } from "./providers.js";
 
-const CHAT_URLS: Record<ModelProviderId, string> = {
-  openai: "https://api.openai.com/v1/chat/completions",
-  deepseek: "https://api.deepseek.com/chat/completions",
-};
 const NOT_CHAT = /embedding|whisper|tts|dall-e|moderation|image|audio|realtime|transcribe|sora|davinci|babbage/i;
+
+/** Préfixes propres à un seul fournisseur. */
+const KEY_FORMATS: Array<[RegExp, ModelProviderId]> = [
+  [/^sk-ant-/, "anthropic"],
+  [/^sk-or-/, "openrouter"],
+  [/^sk-(proj|svcacct)-/, "openai"],
+  [/^sk-[0-9a-f]{32}$/, "deepseek"],
+  [/^gsk_/, "groq"],
+  [/^AIza/, "google"],
+  [/^xai-/, "xai"],
+  [/^csk-/, "cerebras"],
+  [/^fw_/, "fireworks"],
+];
 
 /**
  * Recognizes providers only from key formats that are safe to infer. Never send
  * a key to another provider just to discover which service issued it.
  */
-export function detectProvider(key: string): ModelProviderId | "unsupported" | undefined {
-  if (/^sk-(proj|svcacct)-/.test(key)) return "openai";
-  if (/^sk-[0-9a-f]{32}$/.test(key)) return "deepseek";
-  if (/^(sk-ant-|sk-or-|gsk_|AIza)/.test(key)) return "unsupported";
-  return undefined;
+export function detectProvider(key: string): ModelProviderId | undefined {
+  return KEY_FORMATS.find(([format]) => format.test(key))?.[1];
 }
 
 const ERRORS: Record<number, string> = {
@@ -33,7 +39,7 @@ export async function testConnection(
   fetcher: typeof fetch = fetch,
 ): Promise<string | undefined> {
   try {
-    const response = await fetcher(CHAT_URLS[provider], {
+    const response = await fetcher(`${PROVIDERS[provider].baseUrl}/chat/completions`, {
       method: "POST",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: JSON.stringify({ model, messages: [{ role: "user", content: "Réponds OK." }] }),
@@ -74,8 +80,6 @@ export async function handleSetup(
   const { apiKey, model } = body;
   if (!validKey(apiKey)) return fail(400, "Collez une clé API valide.");
   const provider = isProviderId(body.provider) ? body.provider : detectProvider(apiKey);
-  if (provider === "unsupported") return fail(400, "Seules les clés OpenAI et DeepSeek sont prises en charge.");
-
   if (path === "/api/config/connect") {
     if (!provider) {
       http.send(response, 200, { needsProvider: true });

@@ -212,6 +212,26 @@ describe('dashboard connecté', () => {
     expect(screen.queryByLabelText('Clé API')).not.toBeInTheDocument()
   })
 
+  it('permet de choisir un nouveau fournisseur pour une clé non reconnue', async () => {
+    fetchMock.mockImplementation((path: string, init?: RequestInit) => {
+      if (path === '/api/health') return Promise.resolve(json({ status: 'ok' }))
+      if (path === '/api/agents') return Promise.resolve(json([]))
+      if (path === '/api/config/model-provider' && init?.method === 'POST') return Promise.resolve(json({ configured: true }))
+      if (path === '/api/config/model-provider') return Promise.resolve(json({ configured: false, provider: 'openai', model: 'gpt-4o' }))
+      if (path === '/api/config/connect') return Promise.resolve(json(JSON.parse(String(init?.body)).provider === 'mistral'
+        ? { provider: 'mistral', models: ['mistral-test'] } : { needsProvider: true }))
+      if (path === '/api/config/test') return Promise.resolve(json({ ok: true }))
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    render(<App />)
+    fireEvent.change(await screen.findByLabelText('Clé API'), { target: { value: 'cle-fictive' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continuer' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Mistral' }))
+    expect(await screen.findByLabelText('Modèle')).toHaveValue('mistral-test')
+    fireEvent.click(screen.getByRole('button', { name: 'Tester et enregistrer' }))
+    expect(await screen.findByText(/Fournisseur par défaut : mistral/)).toBeInTheDocument()
+  })
+
   it('n’enregistre pas la clé si le test échoue', async () => {
     fetchMock.mockImplementation((path: string) => {
       if (path === '/api/health') return Promise.resolve(json({ status: 'ok' }))

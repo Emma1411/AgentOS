@@ -8,7 +8,10 @@ export type Template =
   | { id: string; kind: "skill"; name: string; instructions: string }
   | { id: string; kind: "mission"; name: string; objective: string; budget?: object };
 
-const MAX_SKILLS = 5;
+const MAX_SKILLS = 15;
+const MAX_SKILL_CHARS = 20_000;
+/** Les compétences sont envoyées à chaque appel : ce total borne le coût en tokens. */
+const MAX_AGENT_SKILL_CHARS = 60_000;
 
 function text(value: unknown, field: string, max: number): string {
   if (typeof value !== "string" || !value.trim() || value.length > max) {
@@ -31,7 +34,7 @@ export class LibraryService {
     const name = text(input.name, "name", 80);
     let template: Template;
     if (input.kind === "agent" || input.kind === "skill") {
-      const max = input.kind === "skill" ? 2_000 : 8_000;
+      const max = input.kind === "skill" ? MAX_SKILL_CHARS : 8_000;
       template = { id, kind: input.kind, name, instructions: text(input.instructions, "instructions", max) };
     } else if (input.kind === "mission") {
       if (input.budget !== undefined && (!input.budget || typeof input.budget !== "object" || Array.isArray(input.budget))) {
@@ -83,9 +86,12 @@ export class LibraryService {
 
   setSkills(agentId: string, ids: unknown): string[] {
     if (!this.store.connection.prepare("SELECT 1 FROM agents WHERE id = ?").get(agentId)) throw new MissionError(404, "Agent introuvable.");
-    const skills = new Set(this.list("skill").map((s) => s.id));
+    const skills = new Map(this.list("skill").map((s) => [s.id, "instructions" in s ? s.instructions.length : 0]));
     if (!Array.isArray(ids) || ids.length > MAX_SKILLS || new Set(ids).size !== ids.length || !ids.every((id) => skills.has(id))) {
       throw new MissionError(400, `skills : au plus ${MAX_SKILLS} compétences existantes.`);
+    }
+    if ((ids as string[]).reduce((total, id) => total + skills.get(id)!, 0) > MAX_AGENT_SKILL_CHARS) {
+      throw new MissionError(400, `skills : au plus ${MAX_AGENT_SKILL_CHARS} caractères au total par agent.`);
     }
     this.store.connection.prepare("INSERT OR REPLACE INTO settings (id, data) VALUES (?, ?)")
       .run(`agent-skills:${agentId}`, JSON.stringify(ids));

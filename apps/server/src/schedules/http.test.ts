@@ -21,6 +21,7 @@ describe("API planification et bibliothèque", () => {
     try {
       expect((await fetch(`${base}/api/templates`, { method: "POST", body: "{}" })).status).toBe(415);
       expect((await fetch(`${base}/api/templates`, json("POST", { kind: "skill", name: "bad" }))).status).toBe(400);
+      expect((await fetch(`${base}/api/templates`, json("POST", { kind: "skill", name: "longue", instructions: "é".repeat(20_000) }))).status).toBe(201);
       const skill = await (await fetch(`${base}/api/templates`, json("POST", { kind: "skill", name: "sources", instructions: "Citer." }))).json() as { id: string };
       expect((await fetch(`${base}/api/agents/ceo/skills`, json("PUT", { skills: [skill.id] }))).status).toBe(200);
       expect(await (await fetch(`${base}/api/agents/ceo/skills`)).json()).toEqual({ skills: [skill.id] });
@@ -29,7 +30,7 @@ describe("API planification et bibliothèque", () => {
       const made = await fetch(`${base}/api/templates/${template.id}/mission`, json("POST", { workspaceId, coordinatorId: "ceo", inputs: { sujet: "Monde" } }));
       expect(made.status).toBe(201);
       expect(await made.json()).toMatchObject({ status: "draft", objective: "Bonjour Monde" });
-      expect(await (await fetch(`${base}/api/templates?kind=skill`)).json()).toMatchObject([{ id: skill.id }]);
+      expect(await (await fetch(`${base}/api/templates?kind=skill`)).json()).toEqual(expect.arrayContaining([expect.objectContaining({ id: skill.id })]));
       const schedules = `${base}/api/workspaces/${workspaceId}/schedules`;
       const created = await fetch(schedules, json("POST", { name: "n", trigger: { type: "interval", minutes: 5 }, target: { type: "mission", objective: "test", coordinatorId: "ceo" } }));
       expect(created.status).toBe(201);
