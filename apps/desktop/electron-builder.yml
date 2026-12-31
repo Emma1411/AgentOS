@@ -16,6 +16,9 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   deleteAppDataOnUninstall: false
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: AgentIA
 mac:
   target: dmg
   category: public.app-category.productivity

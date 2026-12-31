@@ -49,7 +49,15 @@ Cette commande construit le projet puis démarre le serveur local sur `127.0.0.1
 
 ## Application de bureau
 
-Electron est volontairement hors des workspaces npm : son installation n'est pas requise pour développer le serveur ou le dashboard. Pour installer et lancer l'application de bureau :
+### Utiliser l'installateur Windows
+
+Lancez l'installateur AgentIA et suivez les étapes affichées. Les prochaines versions de l'installateur créent un raccourci **AgentIA** sur le Bureau et dans le menu Démarrer. Double-cliquez sur ce raccourci pour ouvrir l'application ; le fichier « AgentIA Setup » est l'installateur, pas l'application à lancer au quotidien.
+
+Si le raccourci est absent avec une version déjà installée, cherchez **AgentIA** dans le menu Démarrer. Vous pouvez aussi ouvrir `%LOCALAPPDATA%\Programs\AgentIA` dans l'Explorateur Windows, puis faire un clic droit sur **AgentIA.exe** et choisir **Envoyer vers > Bureau (créer un raccourci)**. Si vous avez choisi un autre dossier pendant l'installation, cherchez l'application dans ce dossier. Une réinstallation avec le nouvel installateur recréera le raccourci du Bureau, même s'il avait été supprimé.
+
+### Lancer depuis le code source
+
+Electron est volontairement hors des workspaces npm : son installation n'est pas requise pour développer le serveur ou le dashboard. Les commandes suivantes lancent l'application depuis le code source ; elles ne créent pas d'installateur ni de raccourci :
 
 ```powershell
 Set-Location apps/desktop
