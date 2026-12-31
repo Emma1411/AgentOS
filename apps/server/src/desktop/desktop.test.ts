@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -34,5 +34,18 @@ describe("application installée", () => {
     const text = readFileSync(log.file, "utf8");
     expect(text).toContain("Échec avec [clé masquée]");
     expect(text).not.toContain("tvly-");
+  });
+
+  it("fait tourner le journal volumineux avant les écritures suivantes", () => {
+    const log = installFileLog(join(directory, "rotation"));
+    try {
+      writeFileSync(log.file, "x".repeat(1_000_000));
+      log.write("fin du journal");
+      log.write("nouveau journal");
+      expect(readFileSync(`${log.file}.1`, "utf8")).toContain("fin du journal");
+      expect(readFileSync(log.file, "utf8")).toContain("nouveau journal");
+    } finally {
+      log.restore();
+    }
   });
 });
