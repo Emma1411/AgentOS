@@ -5,7 +5,7 @@ Agent IA est une application locale expérimentale pour créer et superviser des
 ## Fonctionnalités
 
 - Création d'agents et exécution de tâches avec contrôle des runs et suivi des événements.
-- Configuration de fournisseurs OpenAI et DeepSeek et de budgets d'exécution.
+- Configuration de fournisseurs compatibles OpenAI et de budgets d'exécution.
 - Persistance locale SQLite des agents, exécutions et autres données métier.
 - Services backend accessibles par API : organisation, missions, mémoire, simulations et surveillance.
 

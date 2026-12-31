@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import ModelSettings, { type ProviderId, type ProviderSettings } from './ModelSettings'
+import ModelSettings, { type ProviderSettings } from './ModelSettings'
+import { isProviderId, type ProviderId } from './providers'
 
 const HISTORY_LIMIT = 300
 
@@ -62,7 +63,7 @@ function parseAgent(value: unknown): Agent {
   if (!isRecord(value) || typeof value.id !== 'string' || typeof value.name !== 'string' || typeof value.model !== 'string') {
     throw new Error('Invalid agent')
   }
-  return { id: value.id, name: value.name, model: value.model, ...(value.provider === 'openai' || value.provider === 'deepseek' ? { provider: value.provider } : {}) }
+  return { id: value.id, name: value.name, model: value.model, ...(isProviderId(value.provider) ? { provider: value.provider } : {}) }
 }
 
 function post(body?: unknown): RequestInit {
@@ -110,7 +111,7 @@ export default function App() {
       if (!controller.signal.aborted) setError(`Chargement des agents impossible : ${errorMessage(cause)}.`)
     }).finally(() => { if (!controller.signal.aborted) setAgentsLoading(false) })
     void request('/api/config/model-provider', { signal: controller.signal }).then((value) => {
-      if (controller.signal.aborted || configRevision.current !== 0 || !isRecord(value) || typeof value.configured !== 'boolean' || (value.provider !== 'openai' && value.provider !== 'deepseek') || typeof value.model !== 'string') return
+      if (controller.signal.aborted || configRevision.current !== 0 || !isRecord(value) || typeof value.configured !== 'boolean' || !isProviderId(value.provider) || typeof value.model !== 'string') return
       setProviderSettings({ configured: value.configured, provider: value.provider, model: value.model })
       if (value.configured) setShowProviderSetup(false)
     }).catch(() => { /* Keep local defaults and let the user configure later. */ })

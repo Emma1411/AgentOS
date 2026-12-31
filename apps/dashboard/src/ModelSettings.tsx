@@ -1,10 +1,9 @@
 import { useState, type FormEvent } from 'react'
+import { NAMES, type ProviderId } from './providers'
 
-export type ProviderId = 'openai' | 'deepseek'
 export type ProviderSettings = { configured: boolean; provider: ProviderId; model: string }
 
-const NAMES: Record<ProviderId, string> = { openai: 'OpenAI', deepseek: 'DeepSeek' }
-const DEFAULTS: Record<ProviderId, string> = { openai: 'gpt-4o', deepseek: 'deepseek-flash' }
+const DEFAULTS: Partial<Record<ProviderId, string>> = { openai: 'gpt-4o', deepseek: 'deepseek-flash' }
 
 type Props = {
   settings: ProviderSettings
@@ -66,7 +65,8 @@ export default function ModelSettings({ settings, onSkip, onDirty, onSaving, onS
     setAskProvider(false)
     setProvider(found)
     setModels(list)
-    setModel(list.includes(DEFAULTS[found]) ? DEFAULTS[found] : list[0])
+    const defaultModel = DEFAULTS[found]
+    setModel(defaultModel && list.includes(defaultModel) ? defaultModel : list[0])
   })
 
   const testAndSave = () => run(async () => {
@@ -93,7 +93,7 @@ export default function ModelSettings({ settings, onSkip, onDirty, onSaving, onS
       <div><p className="eyebrow">CONNEXION</p><h2 id="provider-title">Collez votre clé API</h2></div>
       <button type="button" className="secondary" disabled={busy} onClick={onSkip}>Plus tard</button>
     </div>
-    <p className="muted">Clé OpenAI ou DeepSeek. Elle reste sur votre ordinateur, dans le coffre du système.</p>
+    <p className="muted">Clé de votre fournisseur de modèles. Elle reste sur votre ordinateur, dans le coffre du système.</p>
     <form onSubmit={submit} className="form-stack">
       <label>Clé API<input aria-label="Clé API" type="password" autoComplete="new-password" value={apiKey} disabled={busy} onChange={(event) => reset(event.target.value)} maxLength={4096} required /></label>
       {provider && <>

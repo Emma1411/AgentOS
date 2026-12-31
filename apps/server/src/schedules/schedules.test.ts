@@ -120,6 +120,20 @@ describe("planification", () => {
 });
 
 describe("bibliothèque", () => {
+  it("borne la taille et le nombre de compétences sans modifier une affectation refusée", () => {
+    const t = setup();
+    const add = (size: number) => t.library.add({ kind: "skill", name: "s", instructions: "a".repeat(size) }).id;
+    const large = Array.from({ length: 4 }, () => add(20_000));
+    expect(() => add(20_001)).toThrow("instructions");
+    expect(t.library.setSkills("dev", large.slice(0, 3))).toEqual(large.slice(0, 3));
+    expect(() => t.library.setSkills("dev", large)).toThrow("60000 caractères");
+    expect(t.library.skillsOf("dev")).toEqual(large.slice(0, 3));
+    const small = Array.from({ length: 16 }, () => add(1));
+    expect(t.library.setSkills("dev", small.slice(0, 15))).toHaveLength(15);
+    expect(() => t.library.setSkills("dev", small)).toThrow("15 compétences");
+    expect(() => t.library.setSkills("dev", [small[0], small[0]])).toThrow("skills");
+  });
+
   it("crée une mission depuis un modèle et ajoute une compétence à un agent", () => {
     const t = setup();
     const mission = t.library.add({ kind: "mission", name: "veille", objective: "Étudie {{sujet}}" });

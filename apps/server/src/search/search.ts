@@ -145,7 +145,9 @@ export class SearchService {
   activeEngine(): SearchEngine | undefined {
     const { engine } = this.settings();
     if (engine !== "auto") return this.key(engine) ? engine : undefined;
-    const preferred: SearchEngine[] = [this.options.currentProvider(), "tavily"];
+    // Seuls certains fournisseurs de modèles offrent aussi un moteur de recherche.
+    const current = this.options.currentProvider();
+    const preferred = [...ENGINES.filter((candidate) => candidate === current), "tavily" as const];
     return preferred.find((candidate) => this.key(candidate));
   }
 

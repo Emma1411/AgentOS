@@ -6,10 +6,10 @@ Les variables ci-dessous sont lues par le processus serveur ; les définir avant
 | --- | --- |
 | `PORT` | Port d'écoute sur `127.0.0.1` ; `8787` par défaut. Le proxy Vite reste fixé à ce port. |
 | `DB_PATH` | Chemin du fichier SQLite ; `agent-ia.db` dans le répertoire courant du processus serveur par défaut. Avec les scripts npm workspace, ce répertoire est celui du workspace serveur ; pour éviter toute ambiguïté, choisir un chemin absolu. |
-| `MODEL_PROVIDER` | `openai` ou `deepseek`. Si absent ou invalide, le fournisseur est déduit de `MODEL_NAME` : préfixe `deepseek-` ou nom `deepseek` pour DeepSeek, OpenAI sinon. |
-| `MODEL_NAME` | Modèle initial ; espaces en début et fin retirés. Si vide ou absent, modèle par défaut du fournisseur. |
-| `LLM_API_KEY` | Clé initiale du fournisseur initial, prioritaire sur `OPENAI_API_KEY`. Elle reste dans l'environnement du processus et en mémoire ; elle n'est pas automatiquement écrite dans le coffre. |
-| `OPENAI_API_KEY` | Repli initial uniquement pour OpenAI si `LLM_API_KEY` est absente. Une `LLM_API_KEY` définie mais invalide ne déclenche pas ce repli. |
+| `MODEL_PROVIDER` | Identifiant du [fournisseur](PROVIDERS.md). Si absent ou invalide, certains préfixes de `MODEL_NAME` identifient le fournisseur, sinon OpenAI est choisi. |
+| `MODEL_NAME` | Modèle initial ; espaces en début et fin retirés. Seuls OpenAI et DeepSeek disposent d'un modèle par défaut. |
+| `LLM_API_KEY` | Clé initiale du fournisseur initial, prioritaire sur sa variable dédiée. Elle reste dans l'environnement du processus et en mémoire ; elle n'est pas automatiquement écrite dans le coffre. |
+| Clé du fournisseur | Si `LLM_API_KEY` est absente : `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `XAI_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY` ou `CEREBRAS_API_KEY`. Une `LLM_API_KEY` définie mais invalide ne déclenche pas ce repli. |
 | `MISSION_CONCURRENCY` | Concurrence des missions : valeur numérique bornée entre 1 et 10 ; défaut 3 si absente, invalide ou égale à zéro. |
 | `AGENT_FILES_DIR` | Dossier partagé activant les outils de liste et de lecture de fichiers ; sans valeur, ces outils ne figurent pas au catalogue. Choisir un dossier dédié sans secrets. |
 | `AGENT_OUTPUT_DIR` | Dossier racine des livrables générés ; active `create_file` et `replace_file`. Les fichiers sont isolés sous `<workspaceId>/<missionId>/` ; sans valeur, les outils de sortie et routes de fichiers ne sont pas disponibles. |
@@ -27,7 +27,7 @@ $env:MODEL_NAME = 'deepseek-flash'
 npm run dev --workspace @agent-ia/server
 ```
 
-Le répertoire parent de la base doit être accessible. Pour une clé DeepSeek initiale, utiliser `LLM_API_KEY` : `DEEPSEEK_API_KEY` sert à l'essai réel, pas à l'initialisation normale du serveur. Le SDK OpenAI peut également tenir compte de `OPENAI_BASE_URL` pour les appels OpenAI ; ne pas le définir vers une destination non fiable, à laquelle la clé pourrait être envoyée.
+Le répertoire parent de la base doit être accessible. Le SDK OpenAI peut également tenir compte de `OPENAI_BASE_URL` pour les appels OpenAI ; ne pas le définir vers une destination non fiable, à laquelle la clé pourrait être envoyée.
 
 ## Proxy et exposition
 

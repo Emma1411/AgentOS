@@ -65,14 +65,13 @@ import { handleExtensions, restoreTools, syncPersonas, withPersona } from "./ext
 import { serveDashboard } from "./web/static.js";
 import { MemoryTavilyKey, SearchService, SystemTavilyKey, handleSearch, type TavilyKey } from "./search/search.js";
 
-const MAX_BODY_BYTES = 16_384;
+const MAX_BODY_BYTES = 131_072; // assez pour une compétence longue
 const MAX_FINISHED_RUNS = 100;
 const APPROVAL_TTL_MS = 15 * 60 * 1000;
 export type { ModelProviderId } from "./providers/providers.js";
-const DEFAULT_MODELS: Record<ModelProviderId, string> = {
-  openai: PROVIDERS.openai.defaultModel,
-  deepseek: PROVIDERS.deepseek.defaultModel,
-};
+const DEFAULT_MODELS = Object.fromEntries(
+  Object.entries(PROVIDERS).map(([id, provider]) => [id, provider.defaultModel]),
+) as Record<ModelProviderId, string>;
 export interface ModelProviderConfiguration {
   apiKey: string;
   provider: ModelProviderId;
@@ -86,7 +85,7 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
   private readonly providers = new Map<ModelProviderId, AgentModelProvider>();
   private readonly keys = new Map<ModelProviderId, string>();
   private selectedProvider: ModelProviderId = "openai";
-  private selectedModel = DEFAULT_MODELS.openai;
+  private selectedModel: string = DEFAULT_MODELS.openai;
   private activeRuns = 0;
 
   constructor(
@@ -96,10 +95,8 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
       provider: ModelProviderId,
     ) => AgentModelProvider = (key, provider) =>
       new OpenAIModelProvider(
-        createOpenAIClient(
-          key,
-          provider === "deepseek" ? "https://api.deepseek.com" : undefined,
-        ),
+        // OpenAI : URL laissée au SDK pour respecter OPENAI_BASE_URL.
+        createOpenAIClient(key, provider === "openai" ? undefined : PROVIDERS[provider].baseUrl),
       ),
     initialSettings?: { provider?: ModelProviderId; model?: string },
     private readonly credentials?: CredentialStore,
@@ -2103,7 +2100,7 @@ function createRuntime(
   return new MonitoringRuntime(
     new ConfigurableOpenAIProvider(
       process.env.LLM_API_KEY ??
-        (provider === "openai" ? process.env.OPENAI_API_KEY : undefined),
+        process.env[PROVIDERS[provider].envVar],
       undefined,
       {
         provider,
