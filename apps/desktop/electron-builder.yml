@@ -1,0 +1,24 @@
+appId: com.agentia.app
+productName: AgentIA
+directories:
+  app: stage
+  output: release
+# fichiers réels sur le disque : le serveur les lit directement
+asar: false
+# le coffre de clés fournit des binaires déjà compilés
+npmRebuild: false
+electronVersion: 45.8.2
+files:
+  - "**/*"
+win:
+  target: nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+mac:
+  target: dmg
+  category: public.app-category.productivity
+linux:
+  target: AppImage
+  category: Utility

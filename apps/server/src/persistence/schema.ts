@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
-const CURRENT_SCHEMA_VERSION = 11;
+export const CURRENT_SCHEMA_VERSION = 11;
 const REPAIR_HINT = " Lancez « npm run db:repair --workspace @agent-ia/server » (une sauvegarde est créée).";
 
 // The first migration also adopts the unversioned schemas produced by earlier releases.
