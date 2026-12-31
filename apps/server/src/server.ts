@@ -60,6 +60,7 @@ import { EvolutionService, handleEvolution } from "./evolution/evolution.js";
 import { MonitoringService, handleMonitoring } from "./monitoring/monitoring.js";
 import { handleSetup } from "./providers/setup.js";
 import { TwinService, handleTwin } from "./twin/twin.js";
+import { EmmaService, handleEmma } from "./emma/emma.js";
 import { avatarUrl, isAvatar } from "./agents/avatar.js";
 import { handleExtensions, restoreTools, syncPersonas, withPersona } from "./extensions/extensions.js";
 import { serveDashboard } from "./web/static.js";
@@ -87,6 +88,8 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
   private selectedProvider: ModelProviderId = "openai";
   private selectedModel: string = DEFAULT_MODELS.openai;
   private activeRuns = 0;
+  /** Budget partagé par les agents d'une équipe créée par Emma. */
+  guard?: { check(agent: Agent): void; record(agent: Agent, tokens: number): void; release(agent: Agent): void };
 
   constructor(
     initialKey?: string,
@@ -216,7 +219,16 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
       provider = this.createProvider(key, providerId);
       this.providers.set(providerId, provider);
     }
-    return provider.complete({ ...options, agent: withPersona(options.agent) });
+    try {
+      this.guard?.check(options.agent);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return Promise.resolve().then(() => provider.complete({ ...options, agent: withPersona(options.agent) })).then((completion) => {
+      this.guard?.record(options.agent, completion.usage?.total_tokens ??
+        Math.ceil(JSON.stringify([options.history, completion.choices]).length / 4));
+      return completion;
+    }).finally(() => this.guard?.release(options.agent));
   }
 }
 
@@ -337,6 +349,17 @@ export function createMonitoringServer(
   const library = new LibraryService(store, missions);
   restoreTools(store, runtime, toolOptions);
   syncPersonas(store, runtime);
+  const emma = new EmmaService(store, runtime, library, organization, twin, toolOptions, {
+    selection: () => {
+      const current = config?.publicConfiguration();
+      return { provider: current?.provider ?? "openai", model: current?.model || PROVIDERS.openai.defaultModel };
+    },
+    hasProvider: (provider) => !!config && config.hasProvider(provider),
+    begin: () => config?.beginRun(),
+    end: () => config?.endRun(),
+  });
+  emma.restore();
+  if (config) config.guard = emma.guard;
   const unsubscribe = runtime.eventStore.subscribe((event) => {
     try {
       store.appendEvent(safeEvent(event));
@@ -616,6 +639,7 @@ export function createMonitoringServer(
       return;
     }
 
+    if (await handleEmma(request, response, url, emma, { readJson, send: sendJson, changed: () => syncPersonas(store, runtime) })) return;
     if (await handleTwin(request, response, url, twin, { readJson, send: sendJson })) return;
     if (await handleMonitoring(request, response, url.pathname, monitoring, { readJson, send: sendJson })) return;
     if (await handleEvolution(request, response, url.pathname, evolution, { readJson, send: sendJson })) return;

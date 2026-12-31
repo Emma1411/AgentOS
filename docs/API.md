@@ -20,6 +20,15 @@ Les exemples utilisent `http://127.0.0.1:8787`. Envoyez les corps comme objets J
 
 Les clés ne sont pas enregistrées dans SQLite ni dans le stockage navigateur. Le script serveur utilise le coffre système et refuse l'enregistrement de la clé si celui-ci est indisponible ; elles peuvent aussi provenir de l'environnement. Les données envoyées aux fournisseurs et les URL d'avatars externes ont leurs propres implications de confidentialité : voir [DATABASE.md](DATABASE.md#sécurité-des-données).
 
+## Emma : conception d'équipe
+
+- `GET`/`PUT /api/emma/config` lit ou modifie `name`, `instructions`, `skills` et les choix facultatifs `model`, `economy`, `strong` (`{ "provider": "openai", "model": "gpt-4o" }`) ; `null` retire un choix.
+- `POST /api/emma/sessions` avec `need` et éventuellement `budgetTokens` crée une session et appelle le modèle pour une première clarification. `GET /api/emma/sessions` et `GET /api/emma/sessions/<id>` les consultent. Les besoins et réponses sont stockés localement et envoyés au fournisseur avec les mémoires et objectifs du Twin.
+- `POST /api/emma/sessions/<id>/answer` avec `answer` répond ; `POST .../plan` propose sans attendre d'autres réponses. `PUT .../plan` modifie `plan` et/ou `budgetTokens` ; une équipe créée permet seulement de modifier le budget.
+- `POST .../approve` avec la `revision` affichée crée l'équipe après validation humaine. Les outils proposés sont limités au catalogue en lecture et demandent une approbation. `POST .../undo` avec `{}` annule si les agents sont inchangés, inactifs et non référencés ; un workspace contenant du travail est conservé.
+
+Le budget partagé comptabilise les appels réussis d'Emma et de ses agents ; il bloque les appels ultérieurs au seuil et n'autorise qu'un appel simultané par session. **Ce n'est pas un plafond garanti de tokens ou de facturation** : une réponse peut dépasser le seuil, les appels échoués ou interrompus et les réessais internes peuvent être facturés sans usage connu, et l'estimation en l'absence d'usage peut être inexacte. `maxCost`, lorsqu'il existe, est une estimation calculée à partir des prix enregistrés, pas un maximum garanti. Les sessions, mémoires et plans peuvent contenir des données sensibles. La fonctionnalité exige le fournisseur configurable intégré et ne fournit pas d'interface dédiée dans le dashboard.
+
 ## Recherche web
 
 - `GET /api/search` retourne le moteur (`auto`, `deepseek`, `openai` ou `tavily`), la limite quotidienne et le nombre d'appels utilisés aujourd'hui en UTC, le moteur actif et les moteurs disponibles. Aucune clé n'est renvoyée.
