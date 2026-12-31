@@ -6,9 +6,12 @@
   "main": "main.mjs",
   "scripts": {
     "prestart": "npm run build --prefix ../..",
-    "start": "electron ."
+    "start": "electron .",
+    "prepackage": "npm run build --prefix ../.. && node stage.mjs",
+    "package": "electron-builder --publish never"
   },
   "devDependencies": {
-    "electron": "45.8.2"
+    "electron": "45.8.2",
+    "electron-builder": "26.18.1"
   }
 }

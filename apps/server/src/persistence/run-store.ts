@@ -5,7 +5,8 @@ import type {
   BudgetLimit,
   MonitoringRuntimeEvent,
 } from "@agent-ia/agents";
-import { migrateSchema } from "./schema.js";
+import { backupBeforeMigration } from "./backup.js";
+import { CURRENT_SCHEMA_VERSION, migrateSchema } from "./schema.js";
 
 const MAX_MEMORY_VALUE_BYTES = 12_000;
 
@@ -133,6 +134,7 @@ export class SqliteRunStore implements AgentMemoryStore {
   private readonly db: DatabaseSync;
 
   constructor(path = ":memory:") {
+    backupBeforeMigration(path, CURRENT_SCHEMA_VERSION);
     this.db = new DatabaseSync(path);
     try {
       migrateSchema(this.db);

@@ -51,6 +51,7 @@ import { CollectiveService, handleCollective } from "./collective/collective.js"
 import { KnowledgeService, handleKnowledge } from "./knowledge/knowledge.js";
 import { WorkflowService, handleWorkflows } from "./workflows/workflows.js";
 import { UsageService, handleUsage } from "./usage/usage.js";
+import { installFileLog } from "./desktop/log.js";
 import { SupervisionService, handleSupervision } from "./supervision/supervision.js";
 import { ScheduleService, handleSchedules } from "./schedules/schedules.js";
 import { LibraryService, handleLibrary } from "./library/library.js";
@@ -2122,15 +2123,33 @@ export async function startApp(options: {
   dashboardDir?: string;
   filesDir?: string;
   outputDir?: string;
+  logDir?: string;
 }) {
-  const store = new SqliteRunStore(options.dbPath);
-  const server = createMonitoringServer(createRuntime(new SystemCredentialStore(), store), {
-    store,
-    dashboardDir: options.dashboardDir,
-    filesDir: options.filesDir,
-    outputDir: options.outputDir,
-    tavilyKey: new SystemTavilyKey(),
-  });
+  const log = options.logDir ? installFileLog(options.logDir) : undefined;
+  const failed = (error: unknown): never => {
+    log?.write(`[démarrage] ${error instanceof Error ? error.message : String(error)}`);
+    log?.restore();
+    throw error;
+  };
+  let store: SqliteRunStore;
+  try {
+    store = new SqliteRunStore(options.dbPath);
+  } catch (error) {
+    return failed(error);
+  }
+  let server: ReturnType<typeof createMonitoringServer>;
+  try {
+    server = createMonitoringServer(createRuntime(new SystemCredentialStore(), store), {
+      store,
+      dashboardDir: options.dashboardDir,
+      filesDir: options.filesDir,
+      outputDir: options.outputDir,
+      tavilyKey: new SystemTavilyKey(),
+    });
+  } catch (error) {
+    store.close();
+    return failed(error);
+  }
   try {
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
@@ -2139,13 +2158,14 @@ export async function startApp(options: {
   } catch (error) {
     server.close();
     store.close();
-    throw error;
+    return failed(error);
   }
   const { port } = server.address() as AddressInfo;
   const close = () =>
     new Promise<void>((resolve) => {
       server.close(() => {
         store.close();
+        log?.restore();
         resolve();
       });
       server.closeAllConnections();
