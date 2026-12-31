@@ -2,6 +2,10 @@ name: Installateurs
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/desktop/**'
+      - '.github/workflows/desktop.yml'
   push:
     tags: ['v*']
 
@@ -37,9 +41,13 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: apps/desktop
         run: |
-          sudo apt-get update && sudo apt-get install -y xvfb
+          sudo apt-get update && sudo apt-get install -y xvfb rpm
           AGENT_IA_DESKTOP_CHECK=1 xvfb-run -a ./release/linux-unpacked/agent-ia --no-sandbox | tee check.log
           grep -q "Vérification bureau : ok" check.log
+          dpkg-deb --contents release/*.deb > deb-contents.txt
+          rpm -qpl release/*.rpm > rpm-contents.txt
+          grep -q 'usr/share/applications/.*\.desktop' deb-contents.txt
+          grep -q 'usr/share/applications/.*\.desktop' rpm-contents.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agentia-${{ matrix.os }}
@@ -47,4 +55,6 @@ jobs:
             apps/desktop/release/*.exe
             apps/desktop/release/*.dmg
             apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.rpm
           if-no-files-found: error

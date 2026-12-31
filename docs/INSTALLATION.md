@@ -49,11 +49,23 @@ Cette commande construit le projet puis démarre le serveur local sur `127.0.0.1
 
 ## Application de bureau
 
+Les installateurs sont fournis comme fichiers distincts selon le système : Windows (`.exe`), macOS (`.dmg`) et Linux (`.deb`, `.rpm` ou `.AppImage`). L'application installée utilise actuellement l'icône Electron par défaut.
+
 ### Utiliser l'installateur Windows
 
 Lancez l'installateur AgentIA et suivez les étapes affichées. Les prochaines versions de l'installateur créent un raccourci **AgentIA** sur le Bureau et dans le menu Démarrer. Double-cliquez sur ce raccourci pour ouvrir l'application ; le fichier « AgentIA Setup » est l'installateur, pas l'application à lancer au quotidien.
 
 Si le raccourci est absent avec une version déjà installée, cherchez **AgentIA** dans le menu Démarrer. Vous pouvez aussi ouvrir `%LOCALAPPDATA%\Programs\AgentIA` dans l'Explorateur Windows, puis faire un clic droit sur **AgentIA.exe** et choisir **Envoyer vers > Bureau (créer un raccourci)**. Si vous avez choisi un autre dossier pendant l'installation, cherchez l'application dans ce dossier. Une réinstallation avec le nouvel installateur recréera le raccourci du Bureau, même s'il avait été supprimé.
+
+### Installer sur macOS
+
+Ouvrez le fichier `.dmg`, puis faites glisser **AgentIA** vers **Applications**. Ouvrez ensuite AgentIA depuis le dossier Applications, le Launchpad ou la recherche Spotlight. Pour le retrouver plus rapidement, faites glisser son icône depuis Applications vers le Dock. Pour un raccourci sur le Bureau, sélectionnez AgentIA dans Applications, choisissez **Fichier > Créer un alias**, puis déplacez l'alias sur le Bureau.
+
+### Installer sur Linux
+
+Sur Debian ou Ubuntu, installez le paquet `.deb` avec votre installateur de logiciels ; sur Fedora ou une distribution compatible RPM, utilisez le paquet `.rpm`. Une fois installé, cherchez **AgentIA** dans le menu des applications et ajoutez-le à vos favoris si vous le souhaitez. Selon votre environnement de bureau, son menu peut aussi proposer l'ajout d'un lanceur sur le Bureau.
+
+L'AppImage est une version portable : rendez le fichier exécutable dans ses propriétés, puis ouvrez-le. Elle ne s'ajoute pas automatiquement au menu des applications ou au Bureau. Conservez-la dans un dossier permanent et utilisez, si vous le souhaitez, un outil d'intégration AppImage compatible avec votre distribution. L'affichage d'icônes sur le Bureau dépend aussi de l'environnement graphique.
 
 ### Lancer depuis le code source
 

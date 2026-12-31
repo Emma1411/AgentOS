@@ -17,6 +17,10 @@ TypeScript, Node.js, React, Vite et SQLite. Le dépôt utilise les workspaces np
 
 ## Installation rapide
 
+Pour l'application de bureau, choisissez l'installateur adapté à Windows, macOS ou Linux et suivez le [guide d'installation](docs/INSTALLATION.md#application-de-bureau) pour retrouver AgentIA après son installation.
+
+Pour utiliser le code source :
+
 Prérequis : Node.js 22.13.0 ou supérieur et npm. Depuis la racine du dépôt :
 
 ```bash
