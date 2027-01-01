@@ -42,6 +42,21 @@ describe("SkillCatalog et Firecrawl", () => {
     expect(library.list("skill")).toHaveLength(1);
   });
 
+  it("met en cache les listes complètes et retente les dépôts indisponibles", async () => {
+    let failed = true;
+    const fetcher = vi.fn(async (input: string | URL | Request) => {
+      if (failed && String(input).includes("anthropics/skills")) return new Response("erreur", { status: 503 });
+      return Response.json({ tree: [{ path: "tdd/SKILL.md" }, { path: "README.md" }] });
+    });
+    const catalog = new SkillCatalog(store, library, fetcher as typeof fetch);
+    expect(await catalog.list()).toHaveLength(4);
+    failed = false;
+    expect(await catalog.find("TDD")).toHaveLength(5);
+    expect(await catalog.list()).toHaveLength(5);
+    expect(fetcher).toHaveBeenCalledTimes(10);
+    await expect(catalog.find("  ")).rejects.toMatchObject({ status: 400 });
+  });
+
   it("lit une page via Firecrawl avec limite de taille et sans clé refuse", async () => {
     const fetcher = vi.fn(async () => Response.json({ data: { markdown: "x".repeat(9_000) } })) as unknown as typeof fetch;
     const service = new FirecrawlService(store, new MemoryTavilyKey(), fetcher);

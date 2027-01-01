@@ -1,4 +1,10 @@
-import type { Agent, Chart, Room, Seat } from '../interfaces/office'
+import type { Agent, Chart, Room, Seat, Status } from '../interfaces/office'
+
+/** Le serveur renvoie aussi completed, failed et stopped : on les ramène aux états affichés. */
+function toStatus(value: string): Status {
+  if (value === 'running' || value === 'paused') return value
+  return value === 'failed' || value === 'error' ? 'error' : 'idle'
+}
 
 /** Une pièce par département ; les agents disponibles vont en salle de repos. */
 export function buildRooms(chart: Chart, agents: Agent[]): Room[] {
@@ -9,9 +15,9 @@ export function buildRooms(chart: Chart, agents: Agent[]): Room[] {
   for (const profile of chart.agents) {
     const agent = agents.find((item) => item.id === profile.agentId)
     if (!agent) continue
-    const seat: Seat = { ...agent, role: profile.role }
+    const seat: Seat = { ...agent, status: toStatus(agent.status), role: profile.role }
     const department = units.get(units.get(profile.teamId ?? '')?.parentId ?? '')
-    const room = agent.status === 'idle' ? rest : rooms.get(department?.id ?? '') ?? open
+    const room = seat.status === 'idle' ? rest : rooms.get(department?.id ?? '') ?? open
     room.seats.push(seat)
   }
   return [...rooms.values(), ...(open.seats.length ? [open] : []), rest]

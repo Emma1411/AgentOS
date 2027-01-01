@@ -1,0 +1,9 @@
+.agent-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(380px, 100vw); overflow-y: auto; z-index: 20; padding: 16px; background: #fff; border-left: 1px solid #d8e3f3; box-shadow: -8px 0 24px #0b2a6b1a; color: #14213d; }
+.agent-panel header { display: flex; justify-content: space-between; align-items: center; color: #0b2a6b; }
+.agent-panel fieldset { border: 0; padding: 0; margin: 0; }
+.agent-panel label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.agent-panel input, .agent-panel textarea, .agent-panel select, .agent-panel button { font: inherit; color: inherit; background: #fff; border: 1px solid #d8e3f3; border-radius: 8px; padding: 6px 10px; }
+.agent-panel .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.agent-panel .tool { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.agent-panel .tool label { flex-direction: row; margin: 4px 0; }
+.agent-panel .danger { color: #b42318; margin-top: 16px; }

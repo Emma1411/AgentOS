@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Agent, MonitoringRuntime } from "@agentflow/agents";
 import type { SqliteRunStore } from "../persistence/run-store.js";
+import { trashAgent } from "../trash/trash.js";
 import { toolCatalog, type ToolOptions } from "./tools.js";
 
 type RichAgent = Agent & { persona?: string };
@@ -151,6 +152,7 @@ export async function handleExtensions(
   }
   db.exec("BEGIN IMMEDIATE");
   try {
+    trashAgent(store, id, saved.name);
     db.prepare("UPDATE org_units SET lead_agent_id = NULL WHERE lead_agent_id = ?").run(id);
     db.prepare("DELETE FROM agent_profiles WHERE agent_id = ?").run(id);
     db.prepare("DELETE FROM agent_versions WHERE agent_id = ?").run(id);

@@ -61,12 +61,14 @@ import { MonitoringService, handleMonitoring } from "./monitoring/monitoring.js"
 import { handleSetup } from "./providers/setup.js";
 import { TwinService, handleTwin } from "./twin/twin.js";
 import { EmmaService, handleEmma } from "./emma/emma.js";
+import { handleSkillAdvice } from "./emma/skill-advisor.js";
 import { avatarUrl, isAvatar } from "./agents/avatar.js";
 import { handleExtensions, restoreTools, syncPersonas, withPersona } from "./extensions/extensions.js";
 import { serveDashboard } from "./web/static.js";
 import { MemoryTavilyKey, SearchService, SystemTavilyKey, handleSearch, type TavilyKey } from "./search/search.js";
 import { FirecrawlService, handleFirecrawl } from "./extensions/firecrawl.js";
 import { SkillCatalog, handleSkillCatalog } from "./library/skill-catalog.js";
+import { handleTrash } from "./trash/trash.js";
 
 const MAX_BODY_BYTES = 131_072; // assez pour une compétence longue
 const MAX_FINISHED_RUNS = 100;
@@ -648,6 +650,14 @@ export function createMonitoringServer(
 
     if (await handleFirecrawl(request, response, url.pathname, firecrawl, { readJson, send: sendJson })) return;
     if (await handleSkillCatalog(request, response, url.pathname, skillCatalog, { readJson, send: sendJson })) return;
+    if (await handleSkillAdvice(request, response, url.pathname, {
+      emma, runtime, catalog: skillCatalog,
+      selection: () => {
+        const current = config?.publicConfiguration();
+        return { provider: current?.provider ?? "openai", model: current?.model || PROVIDERS.openai.defaultModel };
+      },
+      begin: () => config?.beginRun(), end: () => config?.endRun(),
+    }, { send: sendJson })) return;
     if (await handleEmma(request, response, url, emma, { readJson, send: sendJson, changed: () => syncPersonas(store, runtime) })) return;
     if (await handleTwin(request, response, url, twin, { readJson, send: sendJson })) return;
     if (await handleMonitoring(request, response, url.pathname, monitoring, { readJson, send: sendJson })) return;
@@ -667,6 +677,18 @@ export function createMonitoringServer(
     if (await handleMissions(request, response, url.pathname, missions, { readJson, send: sendJson })) return;
 
     if (await handleSearch(request, response, url.pathname, search, { readJson, send: sendJson })) return;
+
+    if (await handleTrash(request.method ?? "GET", url.pathname, response, store, (item) => {
+      const saved = store.listAgents().find((agent) => agent.id === item.id);
+      if (item.kind === "agent" && saved) {
+        const agent = new Agent({ name: saved.name, instructions: saved.instructions, model: saved.model });
+        if (isProviderId(saved.provider)) Object.assign(agent, { providerId: saved.provider });
+        runtime.registerAgent(saved.id, agent);
+        restoreTools(store, runtime, toolOptions);
+        emma.restore();
+      }
+      syncPersonas(store, runtime);
+    }, sendJson, (agentId, ids) => { library.setSkills(agentId, ids); })) return;
 
     if (await handleExtensions(request, response, url, {
       store,
@@ -951,6 +973,12 @@ export function createMonitoringServer(
     }
 
     const agentUpdate = url.pathname.match(/^\/api\/agents\/([\w-]+)$/);
+    if (agentUpdate && request.method === "GET") {
+      const saved = store.listAgents().find((agent) => agent.id === agentUpdate[1]);
+      if (!saved) sendJson(response, 404, { error: "Agent introuvable." });
+      else sendJson(response, 200, { id: saved.id, name: saved.name, instructions: saved.instructions, model: saved.model });
+      return;
+    }
     if (agentUpdate && request.method === "PATCH") {
       if (!/^application\/json\s*(?:;|$)/i.test(request.headers["content-type"] ?? "")) {
         sendJson(response, 415, { error: "Le type de contenu doit être application/json." });

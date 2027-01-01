@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useOffice } from '../../hooks/useOffice'
 import type { Status } from '../../interfaces/office'
 import { createOffice } from './scene'
+import SkillsModal from './SkillsModal'
+import AgentPanel from './AgentPanel'
 import './office.css'
 
 const STATES: Record<Status, [string, string, string]> = {
@@ -16,6 +18,7 @@ export default function OfficeView() {
   const [selected, setSelected] = useState<string>()
   const [flat, setFlat] = useState(() => window.innerWidth < 768)
   const [broken, setBroken] = useState(false)
+  const [showSkills, setShowSkills] = useState(false)
   const host = useRef<HTMLDivElement>(null)
   const office = useRef<ReturnType<typeof createOffice>>(undefined)
   const list = flat || broken
@@ -39,7 +42,7 @@ export default function OfficeView() {
     <section className="office space-y-3 text-[#14213D]">
       <header className="flex flex-wrap items-center gap-3">
         <h2 className="text-xl font-semibold text-[#0B2A6B]">Bureau</h2>
-        <select aria-label="Workspace" value={workspaceId || (workspaces[0]?.id ?? '')} onChange={(e) => setWorkspaceId(e.target.value)}>
+        <select aria-label="Workspace" value={workspaceId || (workspaces[0]?.id ?? '')} onChange={(e) => { setSelected(undefined); setShowSkills(false); setWorkspaceId(e.target.value) }}>
           {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
         </select>
         <button type="button" disabled={broken} onClick={() => setFlat(!flat)}>{list ? 'Vue bureau' : 'Vue liste'}</button>
@@ -53,6 +56,7 @@ export default function OfficeView() {
         {!list && <div ref={host} aria-hidden="true" className="h-[32rem] overflow-hidden rounded-xl border border-solid border-[#D8E3F3]" />}
         <aside className={`space-y-2 ${list ? 'lg:col-span-2' : 'max-h-[32rem] overflow-auto'}`}>
           {current && <p role="status" className="rounded-lg bg-blue-50 p-3"><strong>{current.name}</strong><br />{current.role || 'Sans rôle'} · {current.room} · {STATES[current.status][1]}</p>}
+          {current && <button type="button" onClick={() => setShowSkills(true)}>Skills de {current.name}</button>}
           {seats.map((seat) => (
             <button key={seat.id} type="button" aria-pressed={seat.id === selected} onClick={() => setSelected(seat.id)} className="flex w-full justify-between gap-2 text-left">
               <span>{seat.name}<small className="block">{seat.room}</small></span>
@@ -61,6 +65,8 @@ export default function OfficeView() {
           ))}
         </aside>
       </div>
+      {selected && <AgentPanel key={`${workspaceId}:${selected}`} agentId={selected} workspaceId={workspaceId || (workspaces[0]?.id ?? '')} onClose={() => setSelected(undefined)} />}
+      {showSkills && current && <SkillsModal agentId={current.id} agentName={current.name} onClose={() => setShowSkills(false)} />}
     </section>
   )
 }

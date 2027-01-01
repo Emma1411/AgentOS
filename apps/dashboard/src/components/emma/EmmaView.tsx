@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import TeamSkills from './TeamSkills'
 import '../office/office.css'
 
 interface Planned { name: string; role: string; tier: 'economy' | 'strong'; skills: string[]; tools: string[] }
@@ -75,7 +76,7 @@ export default function EmmaView() {
         {!session && (
           <div className="flex flex-col gap-3">
             <label className="flex flex-col gap-1">De quelle équipe as-tu besoin ?
-              <textarea rows={4} maxLength={8000} value={text} onChange={(e) => setText(e.target.value)} />
+              <textarea  rows={4} maxLength={8000} value={text} onChange={(e) => setText(e.target.value)} style={{ resize: 'none' }} />
             </label>
             <label>Budget en tokens <input type="number" min={1000} max={10000000} value={budget} onChange={(e) => setBudget(Number(e.target.value))} /></label>
             <button type="button" disabled={!text.trim()} onClick={() => void run(() => api<Session>('', 'POST', { need: text, budgetTokens: budget }))}>Continuer</button>
@@ -116,6 +117,7 @@ export default function EmmaView() {
             {session.status === 'created' && (
               <>
                 <p role="status">✓ Équipe créée. Elle apparaît dans le bureau.</p>
+                <TeamSkills key={session.id} sessionId={session.id} />
                 <button type="button" onClick={() => window.confirm('Annuler et supprimer cette équipe ?') && void undo()}>Annuler l’équipe</button>
               </>
             )}

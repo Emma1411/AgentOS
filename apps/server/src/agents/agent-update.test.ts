@@ -21,6 +21,8 @@ describe("modification d'agent et liste des conversations", () => {
     };
 
     const { body: agent } = await call("POST", "/agents", { name: "A", instructions: "base" });
+    expect(await call("GET", `/agents/${agent.id}`)).toMatchObject({ status: 200, body: { id: agent.id, name: "A", instructions: "base", model: expect.any(String) } });
+    expect((await call("GET", "/agents/introuvable")).status).toBe(404);
     const updated = await call("PATCH", `/agents/${agent.id}`, { name: "B", instructions: "nouveau" });
     expect(updated).toMatchObject({ status: 200, body: { name: "B", instructions: "nouveau" } });
     expect(store.listAgents()[0]).toMatchObject({ name: "B", instructions: "nouveau" });
