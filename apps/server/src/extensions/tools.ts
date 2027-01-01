@@ -1,6 +1,6 @@
 import { readdir, realpath } from "node:fs/promises";
 import { resolve, sep } from "node:path";
-import type { AgentFunction } from "@agent-ia/agents";
+import type { AgentFunction } from "@agentflow/agents";
 import { readBytes, readDocument } from "../documents/documents.js";
 import { safeFetch, type Fetcher } from "../monitoring/monitoring.js";
 import { writeOutput } from "../files/output.js";

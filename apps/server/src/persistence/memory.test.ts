@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { MonitoringRuntime } from '@agent-ia/agents'
+import { MonitoringRuntime } from '@agentflow/agents'
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'

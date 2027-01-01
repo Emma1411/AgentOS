@@ -4,7 +4,7 @@ import type {
   AgentRunCheckpoint,
   BudgetLimit,
   MonitoringRuntimeEvent,
-} from "@agent-ia/agents";
+} from "@agentflow/agents";
 import { backupBeforeMigration } from "./backup.js";
 import { CURRENT_SCHEMA_VERSION, migrateSchema } from "./schema.js";
 

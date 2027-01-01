@@ -1,5 +1,5 @@
 appId: com.agentia.app
-productName: AgentIA
+productName: AgentFlow
 extraMetadata:
   homepage: https://github.com/Emma1411/AgentOS
 directories:
@@ -20,7 +20,7 @@ nsis:
   deleteAppDataOnUninstall: false
   createDesktopShortcut: always
   createStartMenuShortcut: true
-  shortcutName: AgentIA
+  shortcutName: AgentFlow
 mac:
   target: dmg
   category: public.app-category.productivity
@@ -30,4 +30,4 @@ linux:
     - deb
     - rpm
   category: Utility
-  maintainer: AgentIA <Emma1411@users.noreply.github.com>
+  maintainer: AgentFlow <Emma1411@users.noreply.github.com>

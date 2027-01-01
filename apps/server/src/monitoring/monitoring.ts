@@ -3,7 +3,7 @@ import { lookup, type LookupAddress } from "node:dns";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
-import type { MonitoringRuntime } from "@agent-ia/agents";
+import type { MonitoringRuntime } from "@agentflow/agents";
 import { MissionError, type MissionHooks, type MissionService } from "../missions/missions.js";
 import type { SqliteRunStore } from "../persistence/run-store.js";
 

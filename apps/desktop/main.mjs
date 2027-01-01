@@ -3,6 +3,10 @@ import { app, BrowserWindow, dialog, shell } from "electron";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { configureHistoricalPaths } from "./paths.mjs";
+
+// À faire avant le verrou d'instance et l'initialisation du serveur Electron.
+configureHistoricalPaths(app);
 
 // installé : tout est à côté de ce fichier ; en développement : dans le dépôt
 const root = app.isPackaged ? "./" : "../";
@@ -29,6 +33,7 @@ function openWindow() {
 
 /** Dossiers visibles par l'utilisateur ; la base et les clés restent ailleurs. */
 function folders() {
+  // Chemin historique conservé pour retrouver les documents existants.
   const base = join(app.getPath("documents"), "AgentIA");
   const filesDir = join(base, "Partage");
   const outputDir = join(base, "Livrables");
@@ -72,7 +77,7 @@ if (!app.requestSingleInstanceLock()) {
   start().catch((error) => {
     const message = error instanceof Error ? error.message : String(error);
     if (process.env.AGENT_IA_DESKTOP_CHECK) console.log(`Échec : ${message}`);
-    else dialog.showErrorBox("AgentIA ne peut pas démarrer", `${message}\n\nJournal : ${app.getPath("logs")}`);
+    else dialog.showErrorBox("AgentFlow ne peut pas démarrer", `${message}\n\nJournal : ${app.getPath("logs")}`);
     app.exit(1);
   });
 }

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import { Agent, MonitoringRuntime, type AgentModelProvider } from "@agent-ia/agents";
+import { Agent, MonitoringRuntime, type AgentModelProvider } from "@agentflow/agents";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { CollectiveService } from "../collective/collective.js";
 import { MissionService } from "../missions/missions.js";

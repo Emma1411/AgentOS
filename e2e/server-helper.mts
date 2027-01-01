@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AddressInfo } from 'node:net'
-import { MonitoringRuntime, type AgentModelProvider } from '@agent-ia/agents'
+import { MonitoringRuntime, type AgentModelProvider } from '@agentflow/agents'
 import { createServer as createViteServer, type ViteDevServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import { localApiProxy } from '../apps/dashboard/vite.config.js'

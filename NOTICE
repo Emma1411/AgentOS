@@ -1,4 +1,4 @@
-Agent IA includes source code derived from Plurality AI Agents.
+AgentFlow includes source code derived from Plurality AI Agents.
 
 Upstream project: https://github.com/pluralityai/agents
 Imported file: packages/agents/src/types.ts

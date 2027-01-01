@@ -5,7 +5,7 @@ import {
   createOpenAIClient,
   MonitoringRuntime,
   type AgentModelProvider,
-} from "@agent-ia/agents";
+} from "@agentflow/agents";
 import type { AddressInfo } from "node:net";
 import { get, type Server } from "node:http";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";

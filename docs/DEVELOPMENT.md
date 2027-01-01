@@ -6,13 +6,13 @@ Depuis la racine, avec Node.js 22.13.0 ou supérieur et npm :
 
 ```bash
 npm ci
-npm run dev --workspace @agent-ia/server
+npm run dev --workspace @agentflow/server
 ```
 
 Dans un autre terminal, depuis la racine :
 
 ```bash
-npm run dev --workspace @agent-ia/dashboard
+npm run dev --workspace @agentflow/dashboard
 ```
 
 Ouvrir l'adresse locale indiquée par Vite, normalement `http://127.0.0.1:5173`. Le serveur écoute par défaut sur `127.0.0.1:8787` ; le proxy Vite cible ce port. `PORT` change le port serveur mais ne reconfigure pas automatiquement ce proxy. Le serveur démarre sans clé ; le panneau fournisseur permet de la configurer. Variables utiles : `DB_PATH` pour la base, `MODEL_PROVIDER`, `MODEL_NAME`, `LLM_API_KEY` (ou `OPENAI_API_KEY` pour OpenAI), `AGENT_FILES_DIR` pour activer les outils de lecture, `AGENT_OUTPUT_DIR` pour activer la production de livrables, `MISSION_CONCURRENCY` pour la concurrence des missions. Voir les guides [installation](INSTALLATION.md), [configuration](CONFIGURATION.md), [fournisseurs](PROVIDERS.md) et [base de données](DATABASE.md) pour les détails et précautions.
@@ -38,7 +38,7 @@ Pour le parcours navigateur isolé, installer Chromium puis lancer le script du 
 
 ```bash
 npx playwright install chromium
-npm run test:e2e --workspace @agent-ia/dashboard
+npm run test:e2e --workspace @agentflow/dashboard
 ```
 
 Playwright utilise Chromium, un serveur et une base temporaires, un proxy et un fournisseur fictif. Il vérifie la création d'un agent, le lancement d'un run, les événements, le résultat et les écritures SQLite. Sous Linux, la CI installe aussi les dépendances système avec `npx playwright install --with-deps chromium`. Les tests d'intégration HTTP couvrent d'autres services sans être des tests navigateur.

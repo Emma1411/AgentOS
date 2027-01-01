@@ -16,6 +16,8 @@ Le comportement dépend du mode de création du serveur :
 - Les clés initiales `LLM_API_KEY` ou la variable propre au fournisseur sont chargées en mémoire mais **pas automatiquement enregistrées dans le coffre**. Une clé en mémoire prime sur celle du coffre pour ce fournisseur ; le coffre est consulté si aucune clé en mémoire n'est disponible.
 - Un serveur construit par programmation avec `createMonitoringServer()` utilise par défaut un fournisseur sans coffre injecté : une clé configurée y reste en mémoire seulement. Un runtime ou un `CredentialStore` personnalisé peut modifier ce comportement ; ne pas présumer qu'il utilise le coffre système.
 
+Le nom historique du service de coffre `AgentIA` reste inchangé dans AgentFlow afin de retrouver les clés déjà enregistrées.
+
 La configuration conserve la clé en mémoire côté serveur ; le formulaire la conserve temporairement dans son état et l'efface après enregistrement réussi. Le code de configuration ne l'enregistre ni dans le stockage navigateur ni dans SQLite et les réponses de configuration ne la renvoient pas. SQLite conserve uniquement la sélection fournisseur/modèle pour cette configuration. Cela ne protège pas une clé qu'un utilisateur placerait lui-même dans un prompt, un fichier partagé ou une autre donnée persistée : voir [Données sensibles](CONFIGURATION.md#base-et-données-sensibles).
 
 Le bouton « Supprimer la clé » vise le fournisseur actuellement sélectionné ; l'API permet aussi de spécifier le fournisseur. En mode coffre système, la suppression appelle d'abord le coffre, puis efface la clé et le client en mémoire ; si le coffre échoue, l'opération signale une erreur. La modification et la suppression sont refusées pendant une exécution active. La sélection fournisseur/modèle en SQLite n'est pas supprimée. Pour éviter qu'une clé initiale ne réapparaisse au redémarrage, retirer aussi les variables d'environnement correspondantes avant de relancer le serveur ; cette suppression locale ne révoque pas la clé auprès du fournisseur. Révoquer ou remplacer la clé chez celui-ci si nécessaire.
@@ -40,9 +42,9 @@ try {
     $keyName = if ($env:AGENT_IA_REAL_PROVIDER -eq 'openai') { 'OPENAI_API_KEY' } else { 'DEEPSEEK_API_KEY' }
     # Facultatif : $env:AGENT_IA_REAL_MODEL = 'nom-du-modele'
     [Environment]::SetEnvironmentVariable($keyName, [System.Net.NetworkCredential]::new('', (Read-Host 'Clé API' -AsSecureString)).Password, 'Process')
-    npm run build --workspace @agent-ia/agents
+    npm run build --workspace @agentflow/agents
     if ($LASTEXITCODE -ne 0) { throw 'Échec du build des agents.' }
-    npm run test --workspace @agent-ia/server -- src/providers/real-providers.test.ts
+    npm run test --workspace @agentflow/server -- src/providers/real-providers.test.ts
     if ($LASTEXITCODE -ne 0) { throw 'Échec du test réel.' }
 } finally {
     if ($keyName) { [Environment]::SetEnvironmentVariable($keyName, $null, 'Process') }

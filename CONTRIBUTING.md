@@ -1,4 +1,4 @@
-# Contribuer à Agent IA
+# Contribuer à AgentFlow
 
 Merci de contribuer ! Pour une évolution importante, décrivez d'abord le besoin dans une issue afin de faciliter la discussion. Pour une vulnérabilité, suivez plutôt la [procédure privée de sécurité](SECURITY.md).
 

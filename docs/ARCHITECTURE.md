@@ -1,6 +1,6 @@
 # Architecture actuelle
 
-Agent IA est une application expérimentale locale, personnelle et mono-utilisateur. Ce document décrit le code présent, pas une architecture cible. Pour les capacités accessibles et leurs limites, voir [FEATURES.md](FEATURES.md) ; pour l'installation et les contrôles, voir [DEVELOPMENT.md](DEVELOPMENT.md).
+AgentFlow est une application expérimentale locale, personnelle et mono-utilisateur. Ce document décrit le code présent, pas une architecture cible. Pour les capacités accessibles et leurs limites, voir [FEATURES.md](FEATURES.md) ; pour l'installation et les contrôles, voir [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Composants et flux
 

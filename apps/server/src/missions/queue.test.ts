@@ -1,4 +1,4 @@
-import { Agent, MonitoringRuntime, type AgentModelProvider } from "@agent-ia/agents";
+import { Agent, MonitoringRuntime, type AgentModelProvider } from "@agentflow/agents";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OrganizationService } from "../organization/organization.js";
 import { SqliteRunStore } from "../persistence/run-store.js";

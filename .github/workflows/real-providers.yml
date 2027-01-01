@@ -28,7 +28,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: npm run build --workspace @agent-ia/agents
+      - run: npm run build --workspace @agentflow/agents
       - name: Masquer les clés des fournisseurs
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Agent, type MonitoringRuntime } from "@agent-ia/agents";
+import { Agent, type MonitoringRuntime } from "@agentflow/agents";
 import { READ_ONLY_TOOLS, toolCatalog, type ToolOptions } from "../extensions/tools.js";
 import type { LibraryService } from "../library/library.js";
 import { MissionError } from "../missions/missions.js";

@@ -4,7 +4,7 @@ import {
   MonitoringRuntime,
   type AgentModelProvider,
   type MonitoringRuntimeEvent,
-} from "@agent-ia/agents";
+} from "@agentflow/agents";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";

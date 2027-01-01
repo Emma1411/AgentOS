@@ -4,11 +4,11 @@ Le serveur utilise SQLite localement, pas PostgreSQL, MySQL ni une base distante
 
 ## Chemin, exploitation et inspection
 
-Le script serveur ouvre `agent-ia.db` dans son répertoire courant ; définir `DB_PATH` avant son lancement pour choisir un autre fichier. Le script npm peut modifier le répertoire courant : utiliser un chemin absolu pour lever l'ambiguïté. Par exemple sous PowerShell :
+Le script serveur ouvre `agent-ia.db` dans son répertoire courant ; ce nom historique reste inchangé pour la compatibilité avec les données existantes d'AgentFlow. Définir `DB_PATH` avant son lancement pour choisir un autre fichier. Le script npm peut modifier le répertoire courant : utiliser un chemin absolu pour lever l'ambiguïté. Par exemple sous PowerShell :
 
 ```powershell
 $env:DB_PATH = 'C:\data\agent-ia.db'
-npm run dev --workspace @agent-ia/server
+npm run dev --workspace @agentflow/server
 ```
 
 Un seul processus serveur doit utiliser la base. Arrêter le serveur avant l'inspection, la copie, la migration ou la réparation. Pour une inspection ponctuelle, ouvrir le même fichier avec un client SQLite en lecture seule, par exemple :
@@ -58,7 +58,7 @@ Le démarrage active les clés étrangères, prend une transaction `BEGIN IMMEDI
 
    ```powershell
    $env:DB_PATH = 'C:\data\agent-ia.db'
-   npm run db:repair --workspace @agent-ia/server
+   npm run db:repair --workspace @agentflow/server
    ```
 
    Sans `DB_PATH` ni argument de chemin, la commande cible `agent-ia.db` dans son répertoire courant, généralement celui du workspace serveur. Un chemin peut aussi être passé après `--` à npm.

@@ -1,4 +1,4 @@
-import type { MonitoringRuntimeEvent } from "@agent-ia/agents";
+import type { MonitoringRuntimeEvent } from "@agentflow/agents";
 import { afterEach, describe, expect, it } from "vitest";
 import { SqliteRunStore } from "../persistence/run-store.js";
 import { priceFor, UsageService, type Price } from "./usage.js";

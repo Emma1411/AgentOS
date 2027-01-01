@@ -1,4 +1,4 @@
-import { Agent, MonitoringRuntime, type AgentModelProvider } from "@agent-ia/agents";
+import { Agent, MonitoringRuntime, type AgentModelProvider } from "@agentflow/agents";
 import { afterEach, describe, expect, it } from "vitest";
 import { MissionService } from "../missions/missions.js";
 import { isPublicAddress, MonitoringService, safeFetch } from "./monitoring.js";

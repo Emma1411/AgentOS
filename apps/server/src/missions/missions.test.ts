@@ -1,4 +1,4 @@
-import { Agent, MonitoringRuntime, type AgentModelProvider } from '@agent-ia/agents'
+import { Agent, MonitoringRuntime, type AgentModelProvider } from '@agentflow/agents'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

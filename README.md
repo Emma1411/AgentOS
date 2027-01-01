@@ -1,6 +1,6 @@
-# Agent IA
+# AgentFlow
 
-Agent IA est une application locale expérimentale pour créer et superviser des agents IA. Elle associe un moteur d'orchestration TypeScript, une API locale et un tableau de bord React.
+AgentFlow est une application locale expérimentale pour créer et superviser des agents IA. Elle associe un moteur d'orchestration TypeScript, une API locale et un tableau de bord React.
 
 ## Fonctionnalités
 
@@ -17,7 +17,7 @@ TypeScript, Node.js, React, Vite et SQLite. Le dépôt utilise les workspaces np
 
 ## Installation rapide
 
-Pour l'application de bureau, choisissez l'installateur adapté à Windows, macOS ou Linux et suivez le [guide d'installation](docs/INSTALLATION.md#application-de-bureau) pour retrouver AgentIA après son installation.
+Pour l'application de bureau AgentFlow, choisissez l'installateur adapté à Windows, macOS ou Linux et suivez le [guide d'installation](docs/INSTALLATION.md#application-de-bureau).
 
 Pour utiliser le code source :
 
@@ -29,16 +29,20 @@ npm ci
 
 Voir le [guide d'installation](docs/INSTALLATION.md).
 
+## Compatibilité des noms
+
+Les workspaces npm utilisent désormais le préfixe `@agentflow`. Le dépôt GitHub n'a pas été renommé. Pour conserver l'accès aux données existantes, le fichier SQLite par défaut reste `agent-ia.db` et le service du coffre système reste `AgentIA` ; voir les guides [base de données](docs/DATABASE.md) et [fournisseurs](docs/PROVIDERS.md).
+
 ## Démarrage rapide
 
 Mode développement, dans deux terminaux depuis la racine :
 
 ```bash
-npm run dev --workspace @agent-ia/server
+npm run dev --workspace @agentflow/server
 ```
 
 ```bash
-npm run dev --workspace @agent-ia/dashboard
+npm run dev --workspace @agentflow/dashboard
 ```
 
 Ouvrir l'adresse indiquée par Vite, normalement <http://127.0.0.1:5173>. Le serveur démarre sans clé ; un fournisseur peut ensuite être configuré dans l'interface. Les appels réels peuvent être facturés.
@@ -70,4 +74,9 @@ Les contributions sont bienvenues. Consultez le [guide de contribution](CONTRIBU
 
 ## Licence
 
-Le projet est distribué sous [licence Apache 2.0](LICENSE). Les attributions et notices du code tiers figurent dans [NOTICE](NOTICE).
+Les contributions originales à AgentFlow sont proposées, au choix de l'utilisateur, sous l'une des licences suivantes :
+
+- [MIT License](LICENSE-MIT)
+- [Apache License 2.0](LICENSE)
+
+Le projet comprend également du code tiers dérivé de Plurality AI, soumis à la licence Apache 2.0 et à ses obligations propres. Ses mentions et fichiers concernés sont précisés dans [NOTICE](NOTICE). La distribution complète doit respecter ces obligations, y compris si la licence MIT est choisie pour les contributions originales.

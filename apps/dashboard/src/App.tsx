@@ -233,7 +233,7 @@ export default function App() {
   return (
     <main className="dashboard-shell">
       <header className="topbar">
-        <a className="brand" href="/" aria-label="Agent IA, accueil"><span className="brand-mark" aria-hidden="true">A</span><span>agent<span className="brand-accent">.ia</span></span></a>
+        <a className="brand" href="/" aria-label="AgentFlow, accueil"><span className="brand-mark" aria-hidden="true">A</span><span>Agent<span className="brand-accent">Flow</span></span></a>
         <span className={`environment ${connection}`} role="status"><span className="status-dot" />{connectionText}</span>
       </header>
       <section className="intro" aria-labelledby="page-title">
