@@ -59,7 +59,7 @@ describe("API HTTP Emma", () => {
       } as never;
     });
     store = new SqliteRunStore();
-    modelFetch = vi.fn(async (input: string | URL | Request) => String(input).includes("api.github.com")
+    modelFetch = vi.fn(async (input: string | URL | Request) => new URL(String(input)).hostname === "api.github.com"
       ? Response.json({ tree: [{ path: "test/SKILL.md" }, { path: "broken/SKILL.md" }] })
       : String(input).includes("broken/SKILL.md") ? new Response("Introuvable", { status: 404 }) : new Response("# Skill\nTester.")) as typeof fetch;
     temporaryDirectory = undefined;
