@@ -214,7 +214,7 @@ describe("API HTTP Emma", () => {
       return { choices: [{ message: { role: "assistant", content: "Terminé" } }],
         usage: { prompt_tokens: 300, completion_tokens: 300, total_tokens: 600 } } as never;
     });
-    const options = { history: [{ role: "user" as const, content: "Analyse" }], contextVariables: {} };
+    const options = { history: [{ role: "user" as const, content: "Analyse" }], contextVariables: {}, signal: new AbortController().signal };
     const pending = config.complete({ ...options, agent: first });
     try {
       await entered;
@@ -287,7 +287,7 @@ describe("API HTTP Emma", () => {
     await startServer();
     expect(await (await request(sessionPath(created.id))).json()).toMatchObject({ status: "created", usedTokens: 1200, budgetTokens: 1800 });
     const agent = runtime.getAgent(agentId)!.agent;
-    const options = { agent, history: [{ role: "user" as const, content: "Analyse" }], contextVariables: {} };
+    const options = { agent, history: [{ role: "user" as const, content: "Analyse" }], contextVariables: {}, signal: new AbortController().signal };
     replies.push("Terminé");
     await expect(config.complete(options)).resolves.toBeDefined();
     expect(await (await request(sessionPath(created.id))).json()).toMatchObject({ usedTokens: 1800, budgetTokens: 1800 });

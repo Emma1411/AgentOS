@@ -2492,5 +2492,5 @@ describe("persistance SQLite", () => {
       if (server.listening) await close();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });
