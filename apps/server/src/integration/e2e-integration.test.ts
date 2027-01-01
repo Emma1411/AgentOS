@@ -49,7 +49,7 @@ describe("intégration HTTP : conversation et mission persistantes", () => {
       object: "chat.completion",
       created: 0,
       model: "fake-model",
-      choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content, refusal: null } }],
+      choices: [{ index: 0, finish_reason: "stop", logprobs: null, message: { role: "assistant", content, refusal: null } }],
       usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
     };
   });
