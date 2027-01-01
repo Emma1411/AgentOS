@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Agent, MonitoringRuntime } from "@agent-ia/agents";
+import type { Agent, MonitoringRuntime } from "@agentflow/agents";
 import type { SqliteRunStore } from "../persistence/run-store.js";
 import { toolCatalog, type ToolOptions } from "./tools.js";
 

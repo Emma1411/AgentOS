@@ -1,5 +1,6 @@
 {
-  "name": "agent-ia-desktop",
+  "name": "agentflow-desktop",
+  "productName": "AgentFlow",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -7,6 +8,7 @@
   "scripts": {
     "prestart": "npm run build --prefix ../..",
     "start": "electron .",
+    "test": "node --test paths.test.mjs",
     "prepackage": "npm run build --prefix ../.. && node stage.mjs",
     "package": "electron-builder --publish never"
   },

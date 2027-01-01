@@ -24,7 +24,7 @@ Exemple sans clé, depuis la racine :
 $env:DB_PATH = 'C:\data\agent-ia.db'
 $env:MODEL_PROVIDER = 'deepseek'
 $env:MODEL_NAME = 'deepseek-flash'
-npm run dev --workspace @agent-ia/server
+npm run dev --workspace @agentflow/server
 ```
 
 Le répertoire parent de la base doit être accessible. Le SDK OpenAI peut également tenir compte de `OPENAI_BASE_URL` pour les appels OpenAI ; ne pas le définir vers une destination non fiable, à laquelle la clé pourrait être envoyée.

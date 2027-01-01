@@ -1,6 +1,6 @@
-# @agent-ia/agents
+# Paquet d'agents AgentFlow
 
-Paquet TypeScript privé d’orchestration d’agents en mémoire et dans le processus courant. Son point d’entrée exporte les types, utilitaires, fournisseurs et runtimes décrits ci-dessous.
+Paquet TypeScript privé d’orchestration d’agents en mémoire et dans le processus courant. Son nom npm est `@agentflow/agents`. Son point d’entrée exporte les types, utilitaires, fournisseurs et runtimes décrits ci-dessous.
 
 ## Exécution
 

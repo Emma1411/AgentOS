@@ -71,7 +71,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e --workspace @agent-ia/dashboard
+      - run: npm run test:e2e --workspace @agentflow/dashboard
 
   security:
     name: Secrets, dépendances et workflows

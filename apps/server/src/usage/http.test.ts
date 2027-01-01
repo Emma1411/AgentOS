@@ -1,5 +1,5 @@
 import type { AddressInfo } from "node:net";
-import { MonitoringRuntime, type AgentModelProvider } from "@agent-ia/agents";
+import { MonitoringRuntime, type AgentModelProvider } from "@agentflow/agents";
 import { describe, expect, it } from "vitest";
 import { SqliteRunStore } from "../persistence/run-store.js";
 import { createMonitoringServer } from "../server.js";

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { BudgetExceededError, type MonitoringRuntime, type RunBudget } from '@agent-ia/agents'
+import { BudgetExceededError, type MonitoringRuntime, type RunBudget } from '@agentflow/agents'
 import { READ_ONLY_TOOLS } from '../extensions/tools.js'
 import { recall } from '../knowledge/recall.js'
 import type { SqliteRunStore } from '../persistence/run-store.js'

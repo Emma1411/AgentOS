@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MonitoringRuntime, type AgentModelProvider } from "@agent-ia/agents";
+import { MonitoringRuntime, type AgentModelProvider } from "@agentflow/agents";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SqliteRunStore } from "../persistence/run-store.js";
 import { ConfigurableOpenAIProvider, createMonitoringServer } from "../server.js";

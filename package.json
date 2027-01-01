@@ -1,5 +1,5 @@
 {
-  "name": "agent-ia-workspace",
+  "name": "agentflow-workspace",
   "private": true,
   "version": "0.1.0",
   "description": "Espace de travail pour une bibliothèque d'orchestration d'agents et son tableau de bord.",
@@ -9,14 +9,14 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspace @agent-ia/agents && npm run build --workspace @agent-ia/server && npm run build --workspace @agent-ia/dashboard",
+    "build": "npm run build --workspace @agentflow/agents && npm run build --workspace @agentflow/server && npm run build --workspace @agentflow/dashboard",
     "start": "npm run build && node scripts/start.mjs",
     "lint": "npm run lint --workspaces --if-present",
-    "pretypecheck": "npm run build --workspace @agent-ia/agents",
+    "pretypecheck": "npm run build --workspace @agentflow/agents",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "pretest": "npm run build --workspace @agent-ia/agents",
+    "pretest": "npm run build --workspace @agentflow/agents",
     "test": "npm run test --workspaces --if-present",
-    "pretest:coverage": "npm run build --workspace @agent-ia/agents",
+    "pretest:coverage": "npm run build --workspace @agentflow/agents",
     "test:coverage": "npm run test:coverage --workspaces --if-present",
     "smoke": "node scripts/smoke.mjs",
     "check": "npm run lint && npm run typecheck && npm test && npm run build"

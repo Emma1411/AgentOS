@@ -1,6 +1,6 @@
 # Feuille de route backend
 
-AgentIA reste une application personnelle mono-utilisateur, exécutée localement. Un workspace est un espace d'organisation des données, pas un compte utilisateur ni une frontière de sécurité multi-tenant. Aucune interface graphique n'est nécessaire aux services ci-dessous.
+AgentFlow reste une application personnelle mono-utilisateur, exécutée localement. Un workspace est un espace d'organisation des données, pas un compte utilisateur ni une frontière de sécurité multi-tenant. Aucune interface graphique n'est nécessaire aux services ci-dessous.
 
 ## Ordre et critères de passage
 

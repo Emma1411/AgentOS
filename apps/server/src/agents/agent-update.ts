@@ -1,4 +1,4 @@
-import type { Agent, MonitoringRuntime } from "@agent-ia/agents";
+import type { Agent, MonitoringRuntime } from "@agentflow/agents";
 import { isAvatar } from "./avatar.js";
 import type { EvolutionService } from "../evolution/evolution.js";
 import { MissionError } from "../missions/missions.js";

@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MonitoringRuntime, type AgentModelProvider } from "@agent-ia/agents";
+import { MonitoringRuntime, type AgentModelProvider } from "@agentflow/agents";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Conversation, Message, Proposal } from "../chat/chat.js";
 import type { Mission } from "../missions/missions.js";

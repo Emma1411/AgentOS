@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { MonitoringRuntime } from "@agent-ia/agents";
+import type { MonitoringRuntime } from "@agentflow/agents";
 import { MissionError, type MissionHooks, type MissionService } from "../missions/missions.js";
 import type { SqliteRunStore } from "../persistence/run-store.js";
 

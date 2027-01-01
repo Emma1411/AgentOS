@@ -17,7 +17,7 @@ import {
   type InMemoryRuntimeEventStore,
   type MonitoringRuntimeEvent,
   type RunBudget,
-} from "@agent-ia/agents";
+} from "@agentflow/agents";
 import type { AddressInfo } from "node:net";
 import { pathToFileURL } from "node:url";
 import {

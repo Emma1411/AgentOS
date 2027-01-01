@@ -1,4 +1,4 @@
-# Installation et démarrage
+# Installation et démarrage d'AgentFlow
 
 ## Prérequis
 
@@ -11,18 +11,20 @@ Depuis la racine du dépôt :
 npm ci
 ```
 
+Le nom affiché est AgentFlow, mais les workspaces npm de ce dépôt utilisent toujours `@agent-ia` et non `@agentflow` : les commandes ci-dessous emploient leurs noms effectifs. Le dépôt GitHub reste à son emplacement actuel ; aucun renommage distant n'est nécessaire.
+
 ## Démarrage local
 
 Dans un premier terminal, depuis la racine :
 
 ```powershell
-npm run dev --workspace @agent-ia/server
+npm run dev --workspace @agentflow/server
 ```
 
 Dans un second terminal, depuis la racine :
 
 ```powershell
-npm run dev --workspace @agent-ia/dashboard
+npm run dev --workspace @agentflow/dashboard
 ```
 
 Le script du serveur construit d'abord le paquet d'agents. Ouvrir l'adresse indiquée par Vite, normalement <http://127.0.0.1:5173> ; Vite peut choisir un autre port si celui-ci est occupé. L'application démarre sans clé : l'assistant du tableau de bord permet de la configurer ensuite, ou de remettre cette étape à plus tard. Voir [Fournisseurs](PROVIDERS.md).
@@ -49,7 +51,7 @@ Cette commande construit le projet puis démarre le serveur local sur `127.0.0.1
 
 ## Application de bureau
 
-Les installateurs sont fournis comme fichiers distincts selon le système : Windows (`.exe`), macOS (`.dmg`) et Linux (`.deb`, `.rpm` ou `.AppImage`). L'application installée utilise actuellement l'icône Electron par défaut.
+Les installateurs d'AgentFlow sont fournis comme fichiers distincts selon le système : Windows (`.exe`), macOS (`.dmg`) et Linux (`.deb`, `.rpm` ou `.AppImage`). La configuration bureau n'ayant pas été renommée, les installateurs et applications portent encore le nom **AgentIA**. L'application installée utilise actuellement l'icône Electron par défaut.
 
 ### Utiliser l'installateur Windows
 

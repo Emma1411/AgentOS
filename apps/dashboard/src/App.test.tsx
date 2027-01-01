@@ -50,6 +50,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 describe('dashboard connecté', () => {
   it('initialise les données réelles et ferme le flux au démontage', async () => {
     const { unmount } = render(<App />)
+    expect(screen.getByRole('link', { name: 'AgentFlow, accueil' })).toHaveTextContent('AgentFlow')
     expect(screen.getByText('Connexion au flux…')).toBeInTheDocument()
     expect(source().url).toBe('/api/events/stream')
     expect(await screen.findByText('API disponible')).toBeInTheDocument()

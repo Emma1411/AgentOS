@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Agent } from "@agent-ia/agents";
+import { Agent } from "@agentflow/agents";
 import { afterAll, describe, expect, it } from "vitest";
 import { withPersona } from "./extensions.js";
 import { SqliteRunStore } from "../persistence/run-store.js";

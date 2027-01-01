@@ -1,5 +1,5 @@
 {
-  "name": "@agent-ia/dashboard",
+  "name": "@agentflow/dashboard",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -10,7 +10,7 @@
     "typecheck": "tsc -b --pretty",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage --coverage.include=src/**/*.{ts,tsx} --coverage.thresholds.lines=85 --coverage.thresholds.branches=78 --coverage.thresholds.functions=80",
-    "pretest:e2e": "npm run build --workspace @agent-ia/agents",
+    "pretest:e2e": "npm run build --workspace @agentflow/agents",
     "test:e2e": "playwright test --config ../../playwright.config.ts"
   },
   "dependencies": {
