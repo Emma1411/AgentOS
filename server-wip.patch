@@ -1,0 +1,173 @@
+diff --git a/apps/server/src/persistence/schema.ts b/apps/server/src/persistence/schema.ts
+index 0c70a3d..58beece 100644
+--- a/apps/server/src/persistence/schema.ts
++++ b/apps/server/src/persistence/schema.ts
+@@ -1,7 +1,7 @@
+ import { DatabaseSync } from "node:sqlite";
+ 
+ export const CURRENT_SCHEMA_VERSION = 11;
+-const REPAIR_HINT = " Lancez ┬½ npm run db:repair --workspace @agentflow/server ┬╗ (une sauvegarde est cr├⌐├⌐e).";
++const REPAIR_HINT = " Lancez ┬½ npm run db:repair --workspace @agent-ia/server ┬╗ (une sauvegarde est cr├⌐├⌐e).";
+ 
+ // The first migration also adopts the unversioned schemas produced by earlier releases.
+ const MIGRATIONS = [
+diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
+index 485ad87..1b69931 100644
+--- a/apps/server/src/server.ts
++++ b/apps/server/src/server.ts
+@@ -60,21 +60,19 @@ import { EvolutionService, handleEvolution } from "./evolution/evolution.js";
+ import { MonitoringService, handleMonitoring } from "./monitoring/monitoring.js";
+ import { handleSetup } from "./providers/setup.js";
+ import { TwinService, handleTwin } from "./twin/twin.js";
+-import { EmmaService, handleEmma } from "./emma/emma.js";
+ import { avatarUrl, isAvatar } from "./agents/avatar.js";
+ import { handleExtensions, restoreTools, syncPersonas, withPersona } from "./extensions/extensions.js";
+ import { serveDashboard } from "./web/static.js";
+ import { MemoryTavilyKey, SearchService, SystemTavilyKey, handleSearch, type TavilyKey } from "./search/search.js";
+-import { FirecrawlService, handleFirecrawl } from "./extensions/firecrawl.js";
+-import { SkillCatalog, handleSkillCatalog } from "./library/skill-catalog.js";
+ 
+-const MAX_BODY_BYTES = 131_072; // assez pour une comp├⌐tence longue
++const MAX_BODY_BYTES = 16_384;
+ const MAX_FINISHED_RUNS = 100;
+ const APPROVAL_TTL_MS = 15 * 60 * 1000;
+ export type { ModelProviderId } from "./providers/providers.js";
+-const DEFAULT_MODELS = Object.fromEntries(
+-  Object.entries(PROVIDERS).map(([id, provider]) => [id, provider.defaultModel]),
+-) as Record<ModelProviderId, string>;
++const DEFAULT_MODELS: Record<ModelProviderId, string> = {
++  openai: PROVIDERS.openai.defaultModel,
++  deepseek: PROVIDERS.deepseek.defaultModel,
++};
+ export interface ModelProviderConfiguration {
+   apiKey: string;
+   provider: ModelProviderId;
+@@ -88,10 +86,8 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
+   private readonly providers = new Map<ModelProviderId, AgentModelProvider>();
+   private readonly keys = new Map<ModelProviderId, string>();
+   private selectedProvider: ModelProviderId = "openai";
+-  private selectedModel: string = DEFAULT_MODELS.openai;
++  private selectedModel = DEFAULT_MODELS.openai;
+   private activeRuns = 0;
+-  /** Budget partag├⌐ par les agents d'une ├⌐quipe cr├⌐├⌐e par Emma. */
+-  guard?: { check(agent: Agent): void; record(agent: Agent, tokens: number): void; release(agent: Agent): void };
+ 
+   constructor(
+     initialKey?: string,
+@@ -100,8 +96,10 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
+       provider: ModelProviderId,
+     ) => AgentModelProvider = (key, provider) =>
+       new OpenAIModelProvider(
+-        // OpenAI : URL laiss├⌐e au SDK pour respecter OPENAI_BASE_URL.
+-        createOpenAIClient(key, provider === "openai" ? undefined : PROVIDERS[provider].baseUrl),
++        createOpenAIClient(
++          key,
++          provider === "deepseek" ? "https://api.deepseek.com" : undefined,
++        ),
+       ),
+     initialSettings?: { provider?: ModelProviderId; model?: string },
+     private readonly credentials?: CredentialStore,
+@@ -148,7 +146,6 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
+   }
+ 
+   keyFor(provider: ModelProviderId): string | undefined {
+-    if (provider === "ollama") return "ollama";
+     return this.keys.get(provider) ?? this.credentials?.get(provider);
+   }
+ 
+@@ -222,16 +219,7 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
+       provider = this.createProvider(key, providerId);
+       this.providers.set(providerId, provider);
+     }
+-    try {
+-      this.guard?.check(options.agent);
+-    } catch (error) {
+-      return Promise.reject(error);
+-    }
+-    return Promise.resolve().then(() => provider.complete({ ...options, agent: withPersona(options.agent) })).then((completion) => {
+-      this.guard?.record(options.agent, completion.usage?.total_tokens ??
+-        Math.ceil(JSON.stringify([options.history, completion.choices]).length / 4));
+-      return completion;
+-    }).finally(() => this.guard?.release(options.agent));
++    return provider.complete({ ...options, agent: withPersona(options.agent) });
+   }
+ }
+ 
+@@ -245,7 +233,6 @@ export function createMonitoringServer(
+     outputDir?: string;
+     dashboardDir?: string;
+     tavilyKey?: TavilyKey;
+-    firecrawlKey?: TavilyKey;
+   } = {},
+ ) {
+   const store = options.store ?? new SqliteRunStore();
+@@ -340,12 +327,10 @@ export function createMonitoringServer(
+     openaiModel: process.env.OPENAI_SEARCH_MODEL,
+     fetcher: options.modelFetch,
+   });
+-  const firecrawl = new FirecrawlService(store, options.firecrawlKey ?? new MemoryTavilyKey(), options.modelFetch);
+   const toolOptions = {
+     filesDir: options.filesDir ?? process.env.AGENT_FILES_DIR,
+     outputDir: options.outputDir ?? process.env.AGENT_OUTPUT_DIR,
+     search: (query: string) => search.search(query),
+-    scrape: (url: string) => firecrawl.read(url),
+   };
+   const usageSummary = new UsageService(store);
+   const supervision = new SupervisionService(store);
+@@ -353,20 +338,8 @@ export function createMonitoringServer(
+   const knowledge = new KnowledgeService(store, collective, missions, toolOptions.filesDir);
+   const schedules = new ScheduleService(store, missions, workflows);
+   const library = new LibraryService(store, missions);
+-  const skillCatalog = new SkillCatalog(store, library, options.modelFetch);
+   restoreTools(store, runtime, toolOptions);
+   syncPersonas(store, runtime);
+-  const emma = new EmmaService(store, runtime, library, organization, twin, toolOptions, {
+-    selection: () => {
+-      const current = config?.publicConfiguration();
+-      return { provider: current?.provider ?? "openai", model: current?.model || PROVIDERS.openai.defaultModel };
+-    },
+-    hasProvider: (provider) => !!config && config.hasProvider(provider),
+-    begin: () => config?.beginRun(),
+-    end: () => config?.endRun(),
+-  });
+-  emma.restore();
+-  if (config) config.guard = emma.guard;
+   const unsubscribe = runtime.eventStore.subscribe((event) => {
+     try {
+       store.appendEvent(safeEvent(event));
+@@ -646,9 +619,6 @@ export function createMonitoringServer(
+       return;
+     }
+ 
+-    if (await handleFirecrawl(request, response, url.pathname, firecrawl, { readJson, send: sendJson })) return;
+-    if (await handleSkillCatalog(request, response, url.pathname, skillCatalog, { readJson, send: sendJson })) return;
+-    if (await handleEmma(request, response, url, emma, { readJson, send: sendJson, changed: () => syncPersonas(store, runtime) })) return;
+     if (await handleTwin(request, response, url, twin, { readJson, send: sendJson })) return;
+     if (await handleMonitoring(request, response, url.pathname, monitoring, { readJson, send: sendJson })) return;
+     if (await handleEvolution(request, response, url.pathname, evolution, { readJson, send: sendJson })) return;
+@@ -2133,7 +2103,7 @@ function createRuntime(
+   return new MonitoringRuntime(
+     new ConfigurableOpenAIProvider(
+       process.env.LLM_API_KEY ??
+-        process.env[PROVIDERS[provider].envVar],
++        (provider === "openai" ? process.env.OPENAI_API_KEY : undefined),
+       undefined,
+       {
+         provider,
+@@ -2175,7 +2145,6 @@ export async function startApp(options: {
+       filesDir: options.filesDir,
+       outputDir: options.outputDir,
+       tavilyKey: new SystemTavilyKey(),
+-      firecrawlKey: new SystemTavilyKey("firecrawl"),
+     });
+   } catch (error) {
+     store.close();
+@@ -2211,7 +2180,7 @@ if (
+   const store = new SqliteRunStore(process.env.DB_PATH ?? "agent-ia.db");
+   const server = createMonitoringServer(
+     createRuntime(new SystemCredentialStore(), store),
+-    { store, tavilyKey: new SystemTavilyKey(), firecrawlKey: new SystemTavilyKey("firecrawl") },
++    { store, tavilyKey: new SystemTavilyKey() },
+   );
+   server.once("close", () => store.close());
+   const shutdown = () => {

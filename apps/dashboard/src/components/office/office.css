@@ -1,0 +1,12 @@
+@tailwind utilities;
+
+.office button,
+.office select {
+  background: #fff;
+  color: #14213d;
+  border: 1px solid #d8e3f3;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.office button[aria-pressed='true'] { border-color: #1757e5; background: #eef3fe; }
+.office canvas { display: block; touch-action: none; }

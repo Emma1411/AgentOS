@@ -1,0 +1,11 @@
+.shell { display: flex; min-height: 100vh; background: #f5f8fd; }
+.shell nav { display: flex; flex-direction: column; gap: 4px; width: 200px; flex-shrink: 0; padding: 16px 12px; background: #fff; border-right: 1px solid #d8e3f3; }
+.shell nav strong { color: #0b2a6b; padding: 0 12px 12px; }
+.shell nav a { padding: 10px 12px; border-radius: 8px; color: #52627f; text-decoration: none; }
+.shell nav a[aria-current='page'] { background: #e5ecfd; color: #0b2a6b; font-weight: 600; }
+.shell-page { flex: 1; min-width: 0; padding: 20px; }
+@media (max-width: 700px) {
+  .shell { flex-direction: column; }
+  .shell nav { flex-direction: row; width: auto; overflow-x: auto; border-right: 0; border-bottom: 1px solid #d8e3f3; }
+  .shell nav strong { display: none; }
+}
