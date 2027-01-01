@@ -24,6 +24,7 @@ describe("API HTTP Emma", () => {
   let replies: string[];
   let config: ConfigurableOpenAIProvider;
   let runtime: MonitoringRuntime;
+  let modelFetch: typeof fetch | undefined;
   let temporaryDirectory: string | undefined;
   const complete = vi.fn<AgentModelProvider["complete"]>();
 
@@ -37,7 +38,7 @@ describe("API HTTP Emma", () => {
     const fake: AgentModelProvider = { name: "fake", complete };
     config = new ConfigurableOpenAIProvider("cle-fictive-locale", () => fake);
     runtime = new MonitoringRuntime(config);
-    server = createMonitoringServer(runtime, { openAIConfig: config, store });
+    server = createMonitoringServer(runtime, { openAIConfig: config, store, modelFetch });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }
@@ -58,6 +59,9 @@ describe("API HTTP Emma", () => {
       } as never;
     });
     store = new SqliteRunStore();
+    modelFetch = vi.fn(async (input: string | URL | Request) => new URL(String(input)).hostname === "api.github.com"
+      ? Response.json({ tree: [{ path: "test/SKILL.md" }, { path: "broken/SKILL.md" }] })
+      : String(input).includes("broken/SKILL.md") ? new Response("Introuvable", { status: 404 }) : new Response("# Skill\nTester.")) as typeof fetch;
     temporaryDirectory = undefined;
     await startServer();
   });
@@ -85,6 +89,25 @@ describe("API HTTP Emma", () => {
     expect(response.status).toBe(201);
     return response.json() as Promise<EmmaSession>;
   }
+
+  it("propose des skills sans les installer et comptabilise le conseil dans le budget", async () => {
+    replies.push(JSON.stringify(question), JSON.stringify(plan));
+    const initial = await create();
+    expect((await request(`/api/skill-advice/${initial.id}`, "POST", {})).status).toBe(409);
+    const created = await approve(await forcePlan(initial.id));
+    expect((await request(`/api/skill-advice/${created.id}`)).status).toBe(415);
+    expect((await request(`/api/skill-advice/${created.id}`, "POST")).status).toBe(415);
+    replies.push(JSON.stringify({ agents: [{ index: 0, skills: [{ id: 0, reason: "Adapté" }, { id: 0 }, { id: 1 }, { id: 999 }, null] }] }));
+    const response = await request(`/api/skill-advice/${created.id}`, "POST", {});
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([{ agentId: created.created!.agentIds[0], agentName: "Analyste", skills: [expect.objectContaining({ name: "test", content: "# Skill\nTester.", reason: "Adapté" })] }]);
+    expect(await (await request("/api/templates?kind=skill")).json()).toEqual([]);
+    expect(await (await request(sessionPath(created.id))).json()).toMatchObject({ usedTokens: 1800 });
+    await request(`${sessionPath(created.id)}/plan`, "PUT", { budgetTokens: 1000 });
+    const blocked = await request(`/api/skill-advice/${created.id}`, "POST", {});
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ error: "Budget Emma épuisé." });
+  });
 
   it("clarifie, propose, contrôle la révision, crée puis annule l'équipe", async () => {
     replies.push(JSON.stringify(question), JSON.stringify({ ready: true }), JSON.stringify(plan));

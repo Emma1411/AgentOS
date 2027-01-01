@@ -30,6 +30,8 @@ export function incompatibilities(content: string): string[] {
 }
 
 export class SkillCatalog {
+  private cache?: { at: number; items: Array<{ repo: string; path: string; name: string }> };
+
   constructor(
     _store: SqliteRunStore,
     private readonly library: LibraryService,
@@ -47,9 +49,9 @@ export class SkillCatalog {
     return response;
   }
 
-  async find(query: string): Promise<Array<{ repo: string; path: string; name: string }>> {
-    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-    if (!terms.length || query.length > 200) throw new MissionError(400, "Recherche invalide.");
+  /** Tous les skills des dépôts connus, gardés un jour si la liste est complète. */
+  async list(): Promise<Array<{ repo: string; path: string; name: string }>> {
+    if (this.cache && Date.now() - this.cache.at < 86_400_000) return this.cache.items;
     const lists = await Promise.all(SKILL_SOURCES.map(async (repo) => {
       try {
         const response = await this.get(`https://api.github.com/repos/${repo}/git/trees/HEAD?recursive=1`);
@@ -58,7 +60,15 @@ export class SkillCatalog {
           .map((path) => ({ repo, path, name: path.split("/").at(-2) ?? repo.split("/")[1] }));
       } catch { return []; }
     }));
-    return lists.flat().filter((item) => terms.every((term) => `${item.repo}/${item.path}`.toLowerCase().includes(term))).slice(0, 30);
+    const items = lists.flat();
+    if (lists.every((found) => found.length)) this.cache = { at: Date.now(), items };
+    return items;
+  }
+
+  async find(query: string): Promise<Array<{ repo: string; path: string; name: string }>> {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length || query.length > 200) throw new MissionError(400, "Recherche invalide.");
+    return (await this.list()).filter((item) => terms.every((term) => `${item.repo}/${item.path}`.toLowerCase().includes(term))).slice(0, 30);
   }
 
   private async fetchSkill(repo: string, path: string): Promise<string> {

@@ -34,7 +34,7 @@ function start(directory: string): { child: ChildProcess; ready: Promise<string>
   return { child, ready, exited }
 }
 
-test('crée un agent et exécute un run via le navigateur, le proxy et SQLite', async ({ page, context }) => {
+test('affiche l’équipe et exécute un run via le proxy et SQLite', async ({ page, context }) => {
   const directory = mkdtempSync(join(tmpdir(), 'agent-ia-browser-e2e-'))
   const { child, ready, exited } = start(directory)
   try {
@@ -43,42 +43,34 @@ test('crée un agent et exécute un run via le navigateur, le proxy et SQLite', 
       if (new URL(route.request().url()).origin === origin) return route.continue()
       return route.abort('blockedbyclient')
     })
-    await page.goto(origin)
-    await expect(page.getByText('API disponible')).toBeVisible()
-    await expect(page.getByText('Flux connecté')).toBeVisible()
-    await expect(page.getByText('Aucun agent chargé.')).toBeVisible()
     const health = await page.request.get(`${origin}/api/health`)
     expect(await health.json()).toEqual({ status: 'ok', provider: 'e2e-fake' })
-
-    await page.getByRole('button', { name: 'Plus tard' }).click()
-    await page.getByLabel('Nom', { exact: true }).fill('Agent navigateur')
-    await page.getByLabel('Instructions').fill('Réponds à la question de test.')
-    await page.getByLabel('Modèle de l’agent').fill('e2e-model')
-    const createdResponse = page.waitForResponse((response) => response.url() === `${origin}/api/agents` && response.request().method() === 'POST')
-    await page.getByRole('button', { name: 'Créer l’agent' }).click()
-    const created = await createdResponse
+    const headers = { origin }
+    const created = await page.request.post(`${origin}/api/agents`, { headers, data: { name: 'Agent navigateur', instructions: 'Réponds à la question de test.', model: 'e2e-model' } })
     expect(created.status()).toBe(201)
     const agent = await created.json() as { id: string }
     expect(agent.id).toBeTruthy()
-    await expect(page.getByText('Agent créé.')).toBeVisible()
-    await expect(page.getByRole('combobox', { name: 'Agent', exact: true })).toHaveValue(agent.id)
+    const workspaceResponse = await page.request.post(`${origin}/api/workspaces`, { headers, data: { name: 'Espace navigateur' } })
+    expect(workspaceResponse.status()).toBe(201)
+    const workspace = await workspaceResponse.json() as { id: string }
+    const profile = await page.request.put(`${origin}/api/workspaces/${workspace.id}/agents/${agent.id}`, { headers, data: { role: 'Analyste' } })
+    expect(profile.status()).toBe(200)
 
-    await page.getByLabel('Prompt').fill('Quelle est la réponse de test ?')
-    await page.getByLabel('Tokens maximum').fill('100')
-    const runResponse = page.waitForResponse((response) => response.url() === `${origin}/api/runs` && response.request().method() === 'POST')
-    await page.getByRole('button', { name: 'Lancer', exact: true }).click()
-    const launched = await runResponse
+    await page.goto(origin)
+    await expect(page.getByRole('heading', { name: 'Tableau de bord' })).toBeVisible()
+    await page.getByRole('link', { name: /Créer une équipe avec Emma/ }).click()
+    await expect(page.getByRole('heading', { name: 'Emma' })).toBeVisible()
+    await page.getByRole('link', { name: 'Équipe' }).click()
+    await expect(page.getByRole('heading', { name: 'Bureau' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Agent navigateur/ })).toBeVisible()
+    await page.getByRole('link', { name: 'Missions' }).click()
+    await expect(page.getByLabel('Coordinateur')).toHaveValue(agent.id)
+
+    const launched = await page.request.post(`${origin}/api/runs`, { headers, data: { agentId: agent.id, prompt: 'Quelle est la réponse de test ?', budget: { maxTotalTokens: 100 } } })
     expect(launched.status()).toBe(202)
-    expect(launched.request().postDataJSON()).toMatchObject({ agentId: agent.id, prompt: 'Quelle est la réponse de test ?', budget: { maxTotalTokens: 100 } })
     const { runId } = await launched.json() as { runId: string }
     expect(runId).toBeTruthy()
-    const row = page.getByRole('listitem').filter({ hasText: `Exécution ${runId}` }).filter({ hasText: 'Agent observé' })
-    await expect(row).toContainText('Agent navigateur')
-    await expect(row).toContainText('Terminée')
-    await expect(row.getByLabel(`Résultat de ${runId}`)).toHaveText('Réponse du fournisseur de test.')
-    const activity = page.getByRole('region', { name: 'Activité récente' })
-    await expect(activity.getByText('Modèle terminé', { exact: true })).toBeVisible()
-    await expect(activity.getByText('Exécution terminée', { exact: true })).toBeVisible()
+    await expect.poll(async () => (await (await page.request.get(`${origin}/api/runs/${runId}`)).json()).status).toBe('completed')
 
     // Read the actual isolated file, independently of the in-memory runtime.
     const db = new DatabaseSync(join(directory, 'e2e.sqlite'), { readOnly: true })

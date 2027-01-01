@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MissionError, type MissionService } from "../missions/missions.js";
 import type { SqliteRunStore } from "../persistence/run-store.js";
+import { trashSkill } from "../trash/trash.js";
 
 export type Template =
   | { id: string; kind: "agent"; name: string; instructions: string }
@@ -46,10 +47,31 @@ export class LibraryService {
     return template;
   }
 
+  /** Modifie un skill sans dépasser les limites des agents auxquels il est affecté. */
+  updateSkill(id: string, input: Record<string, unknown>): Template {
+    const current = this.list("skill").find((item) => item.id === id);
+    if (!current || current.kind !== "skill") throw new MissionError(404, "Skill introuvable.");
+    const next = {
+      ...current,
+      name: input.name === undefined ? current.name : text(input.name, "name", 80),
+      instructions: input.instructions === undefined ? current.instructions : text(input.instructions, "instructions", MAX_SKILL_CHARS),
+    };
+    const lengths = new Map(this.list("skill").map((skill) => [skill.id, "instructions" in skill ? skill.instructions.length : 0]));
+    lengths.set(id, next.instructions.length);
+    for (const row of this.store.connection.prepare("SELECT data FROM settings WHERE id LIKE 'agent-skills:%'").all()) {
+      const skills = JSON.parse(String(row.data)) as string[];
+      if (skills.includes(id) && skills.reduce((total, skill) => total + (lengths.get(skill) ?? 0), 0) > MAX_AGENT_SKILL_CHARS)
+        throw new MissionError(400, `skills : au plus ${MAX_AGENT_SKILL_CHARS} caractères au total par agent.`);
+    }
+    this.store.connection.prepare("UPDATE settings SET data = ? WHERE id = ?").run(JSON.stringify(next), `template:${id}`);
+    return next;
+  }
+
   delete(id: string): void {
     const db = this.store.connection;
     db.exec("BEGIN IMMEDIATE");
     try {
+      trashSkill(this.store, id);
       const result = db.prepare("DELETE FROM settings WHERE id = ?").run(`template:${id}`);
       if (!result.changes) throw new MissionError(404, "Modèle introuvable.");
       const update = db.prepare("UPDATE settings SET data = ? WHERE id = ?");
@@ -132,6 +154,11 @@ export async function handleLibrary(
     else if (method === "GET" && !templateId) http.send(response, 200, service.list(url.searchParams.get("kind") ?? undefined));
     else if (method === "POST" && !templateId) http.send(response, 201, service.add(body));
     else if (method === "POST" && templateId && mission) http.send(response, 201, service.missionFrom(templateId, body));
+    else if (method === "PUT" && templateId && !mission) {
+      const updated = service.updateSkill(templateId, body);
+      http.changed();
+      http.send(response, 200, updated);
+    }
     else if (method === "DELETE" && templateId && !mission) {
       service.delete(templateId);
       http.changed();

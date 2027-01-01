@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import App from '../../App'
+import DiscussionsView from '../discussions/DiscussionsView'
 import EmmaView from '../emma/EmmaView'
+import LibraryView from '../library/LibraryView'
 import MissionsView from '../missions/MissionsView'
 import OfficeView from '../office/OfficeView'
 import SettingsView from '../settings/SettingsView'
 import './shell.css'
 
-const PAGES = { accueil: ['Tableau de bord', App], emma: ['Emma', EmmaView], equipe: ['Équipe', OfficeView], missions: ['Missions', MissionsView], reglages: ['Réglages', SettingsView] } as const
+const PAGES = { accueil: ['Tableau de bord', App], emma: ['Emma', EmmaView], equipe: ['Équipe', OfficeView], missions: ['Missions', MissionsView], bibliotheque: ['Bibliothèque', LibraryView], discussions: ['Discussions', DiscussionsView], reglages: ['Réglages', SettingsView] } as const
 type Page = keyof typeof PAGES
 const fromHash = (): Page => { const name = location.hash.slice(1); return Object.hasOwn(PAGES, name) ? name as Page : 'accueil' }
 

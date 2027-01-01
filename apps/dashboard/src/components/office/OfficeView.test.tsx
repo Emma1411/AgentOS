@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   useOffice: vi.fn(),
   createOffice: vi.fn(),
 }))
+vi.mock('./AgentPanel', () => ({ default: () => null }))
 vi.mock('../../hooks/useOffice', () => ({ useOffice: mocks.useOffice }))
 vi.mock('./scene', () => ({ createOffice: mocks.createOffice }))
 
@@ -30,9 +31,14 @@ let state: {
 let update: ReturnType<typeof vi.fn>
 let dispose: ReturnType<typeof vi.fn>
 const originalWidth = window.innerWidth
+const originalShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
 
 beforeEach(() => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 })
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+    configurable: true,
+    value(this: HTMLDialogElement) { this.setAttribute('open', '') },
+  })
   state = {
     workspaces: [{ id: 'w1', name: 'Premier' }, { id: 'w2', name: 'Second' }],
     workspaceId: '', setWorkspaceId: vi.fn(), rooms, error: '', loaded: true,
@@ -45,9 +51,12 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   vi.resetAllMocks()
   vi.restoreAllMocks()
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+  if (originalShowModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', originalShowModal)
+  else delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).showModal
 })
 
 describe('OfficeView', () => {
@@ -99,6 +108,44 @@ describe('OfficeView', () => {
     expect(update).toHaveBeenLastCalledWith(rooms, 'eve')
     unmount()
     expect(dispose).toHaveBeenCalledTimes(2)
+  })
+
+  it('affiche les skills associés à l’agent sélectionné', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input)
+      const data = path === '/api/agents/alice/skills'
+        ? { skills: ['skill-a'] }
+        : [
+            { id: 'skill-a', name: 'Analyse', instructions: 'Lire puis résumer.' },
+            { id: 'skill-b', name: 'Non attribué', instructions: 'À ignorer.' },
+          ]
+      return { ok: true, json: async () => data } as Response
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<OfficeView />)
+
+    fireEvent.click(screen.getByRole('button', { name: /Alice.*Au travail/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Skills de Alice' }))
+
+    expect(await screen.findByRole('heading', { name: 'Skills de Alice' })).toBeInTheDocument()
+    expect(await screen.findByText(/Analyse/)).toBeInTheDocument()
+    expect(screen.getByText('(environ 5 tokens)')).toBeInTheDocument()
+    expect(screen.queryByText(/Non attribué/)).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/agents/alice/skills')
+    expect(fetchMock).toHaveBeenCalledWith('/api/templates?kind=skill')
+
+    fireEvent.click(screen.getByText(/Analyse/))
+    expect(screen.getByText('Lire puis résumer.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer' }))
+    expect(screen.queryByRole('heading', { name: 'Skills de Alice' })).not.toBeInTheDocument()
+  })
+
+  it('affiche les erreurs de chargement des skills', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => ({ error: 'Catalogue indisponible.' }) }) as Response))
+    render(<OfficeView />)
+    fireEvent.click(screen.getByRole('button', { name: /Alice.*Au travail/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Skills de Alice' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Catalogue indisponible.')
   })
 
   it('démarre en liste sur petit écran et permet de demander la vue bureau', () => {
