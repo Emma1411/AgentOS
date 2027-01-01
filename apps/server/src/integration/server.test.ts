@@ -12,7 +12,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMonitoringServer, ConfigurableOpenAIProvider } from "../server.js";
-import { providerForModel } from "../providers/providers.js";
+import { providerForModel, type ModelProviderId } from "../providers/providers.js";
 import { SqliteRunStore } from "../persistence/run-store.js";
 
 describe("monitoring server", () => {
@@ -344,10 +344,10 @@ describe("configuration locale et résultats", () => {
         }),
     };
     const createProvider = vi.fn(
-      (_key: string, provider: "openai" | "deepseek"): AgentModelProvider => ({
-        name: provider,
-        complete: calls[provider],
-      }),
+      (_key: string, provider: ModelProviderId): AgentModelProvider => {
+        if (provider !== "openai" && provider !== "deepseek") throw new Error(`Unexpected provider: ${provider}`);
+        return { name: provider, complete: calls[provider] };
+      },
     );
     const selected = new ConfigurableOpenAIProvider(undefined, createProvider);
     const otherServer = createMonitoringServer(new MonitoringRuntime(selected));

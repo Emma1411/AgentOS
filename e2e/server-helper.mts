@@ -21,7 +21,7 @@ const provider: AgentModelProvider = {
     }
     return {
       id: 'e2e-completion', object: 'chat.completion', created: 0, model: 'e2e-model',
-      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'Réponse du fournisseur de test.', refusal: null } }],
+      choices: [{ index: 0, finish_reason: 'stop', logprobs: null, message: { role: 'assistant', content: 'Réponse du fournisseur de test.', refusal: null } }],
       usage: { prompt_tokens: 4, completion_tokens: 6, total_tokens: 10 },
     }
   },
