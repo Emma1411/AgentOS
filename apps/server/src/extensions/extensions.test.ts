@@ -68,7 +68,7 @@ describe("outils et agents", () => {
       });
     try {
       const availableTools = await (await call("GET", "/tools")).json() as Array<{ name: string }>;
-      expect(availableTools.map(({ name }) => name)).toEqual(["current_time", "read_web_page", "web_search", "list_files", "read_file", "read_document", "create_file", "replace_file"]);
+      expect(availableTools.map(({ name }) => name)).toEqual(["current_time", "read_web_page", "web_search", "firecrawl_page", "list_files", "read_file", "read_document", "create_file", "replace_file"]);
       expect(await (await call("GET", "/memory/list")).json()).toEqual([{ scope: "general", key: "preference" }]);
       const { id } = await (await call("POST", "/agents", { name: "A", instructions: "x" })).json() as { id: string };
       expect(await (await call("PUT", "/twin/agent", { agentId: id })).json()).toEqual({ agentId: id });

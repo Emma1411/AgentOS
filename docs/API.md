@@ -22,7 +22,9 @@ Les clés ne sont pas enregistrées dans SQLite ni dans le stockage navigateur. 
 
 ## Emma : conception d'équipe
 
-- `GET`/`PUT /api/emma/config` lit ou modifie `name`, `instructions`, `skills` et les choix facultatifs `model`, `economy`, `strong` (`{ "provider": "openai", "model": "gpt-4o" }`) ; `null` retire un choix.
+- `GET`/`PUT /api/emma/config` lit ou modifie `name`, `instructions`, `skills`, `avatar` (emoji ou image PNG, JPEG, WebP en data URL) et les choix facultatifs `model`, `economy`, `strong` (`{ "provider": "openai", "model": "gpt-4o" }`) ; `null` retire un choix ou l'avatar. `POST /api/emma/sessions` accepte un `workspaceId` facultatif dont les connaissances partagées nourrissent Emma.
+- `GET /api/firecrawl` donne l'état, `PUT` (`{"apiKey":"…"}`) enregistre la clé dans le coffre (ou `FIRECRAWL_API_KEY`), `DELETE` la retire. L'outil `firecrawl_page` est limité à 50 lectures par jour ; Firecrawl est facturable.
+- `POST /api/skill-catalog/find`, `/preview` et `/install` cherchent, affichent et importent des compétences depuis une liste fermée de dépôts GitHub ; l'installation exige l'empreinte `sha256` de l'aperçu.
 - `POST /api/emma/sessions` avec `need` et éventuellement `budgetTokens` crée une session et appelle le modèle pour une première clarification. `GET /api/emma/sessions` et `GET /api/emma/sessions/<id>` les consultent. Les besoins et réponses sont stockés localement et envoyés au fournisseur avec les mémoires et objectifs du Twin.
 - `POST /api/emma/sessions/<id>/answer` avec `answer` répond ; `POST .../plan` propose sans attendre d'autres réponses. `PUT .../plan` modifie `plan` et/ou `budgetTokens` ; une équipe créée permet seulement de modifier le budget.
 - `POST .../approve` avec la `revision` affichée crée l'équipe après validation humaine. Les outils proposés sont limités au catalogue en lecture et demandent une approbation. `POST .../undo` avec `{}` annule si les agents sont inchangés, inactifs et non référencés ; un workspace contenant du travail est conservé.

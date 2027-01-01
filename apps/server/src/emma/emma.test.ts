@@ -117,6 +117,18 @@ describe("API HTTP Emma", () => {
     expect(await (await request("/api/workspaces")).json()).toEqual([]);
   });
 
+  it("valide l'avatar et le workspace de la session", async () => {
+    expect((await request("/api/emma/config", "PUT", { avatar: "🦉" })).status).toBe(200);
+    expect(await (await request("/api/emma/config")).json()).toMatchObject({ avatar: "🦉" });
+    expect((await request("/api/emma/config", "PUT", { avatar: "<script>" })).status).toBe(400);
+    expect((await request("/api/emma/config", "PUT", { avatar: "data:image/svg+xml;base64,AAAA" })).status).toBe(400);
+    expect((await request("/api/emma/config", "PUT", { avatar: "data:image/png;base64,iVBORw0KGgo=" })).status).toBe(200);
+    expect(await (await request("/api/emma/config", "PUT", { avatar: null })).json()).not.toHaveProperty("avatar");
+    const missing = await request("/api/emma/sessions", "POST", { need: "Organiser", workspaceId: "inconnu" });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: "Workspace introuvable." });
+  });
+
   it("arrête la clarification sur POST plan et refuse l'outil d'écriture dans une édition", async () => {
     replies.push(JSON.stringify(question), JSON.stringify(plan));
     const initial = await create();
