@@ -65,6 +65,8 @@ import { avatarUrl, isAvatar } from "./agents/avatar.js";
 import { handleExtensions, restoreTools, syncPersonas, withPersona } from "./extensions/extensions.js";
 import { serveDashboard } from "./web/static.js";
 import { MemoryTavilyKey, SearchService, SystemTavilyKey, handleSearch, type TavilyKey } from "./search/search.js";
+import { FirecrawlService, handleFirecrawl } from "./extensions/firecrawl.js";
+import { SkillCatalog, handleSkillCatalog } from "./library/skill-catalog.js";
 
 const MAX_BODY_BYTES = 131_072; // assez pour une compétence longue
 const MAX_FINISHED_RUNS = 100;
@@ -146,6 +148,7 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
   }
 
   keyFor(provider: ModelProviderId): string | undefined {
+    if (provider === "ollama") return "ollama";
     return this.keys.get(provider) ?? this.credentials?.get(provider);
   }
 
@@ -242,6 +245,7 @@ export function createMonitoringServer(
     outputDir?: string;
     dashboardDir?: string;
     tavilyKey?: TavilyKey;
+    firecrawlKey?: TavilyKey;
   } = {},
 ) {
   const store = options.store ?? new SqliteRunStore();
@@ -336,10 +340,12 @@ export function createMonitoringServer(
     openaiModel: process.env.OPENAI_SEARCH_MODEL,
     fetcher: options.modelFetch,
   });
+  const firecrawl = new FirecrawlService(store, options.firecrawlKey ?? new MemoryTavilyKey(), options.modelFetch);
   const toolOptions = {
     filesDir: options.filesDir ?? process.env.AGENT_FILES_DIR,
     outputDir: options.outputDir ?? process.env.AGENT_OUTPUT_DIR,
     search: (query: string) => search.search(query),
+    scrape: (url: string) => firecrawl.read(url),
   };
   const usageSummary = new UsageService(store);
   const supervision = new SupervisionService(store);
@@ -347,6 +353,7 @@ export function createMonitoringServer(
   const knowledge = new KnowledgeService(store, collective, missions, toolOptions.filesDir);
   const schedules = new ScheduleService(store, missions, workflows);
   const library = new LibraryService(store, missions);
+  const skillCatalog = new SkillCatalog(store, library, options.modelFetch);
   restoreTools(store, runtime, toolOptions);
   syncPersonas(store, runtime);
   const emma = new EmmaService(store, runtime, library, organization, twin, toolOptions, {
@@ -639,6 +646,8 @@ export function createMonitoringServer(
       return;
     }
 
+    if (await handleFirecrawl(request, response, url.pathname, firecrawl, { readJson, send: sendJson })) return;
+    if (await handleSkillCatalog(request, response, url.pathname, skillCatalog, { readJson, send: sendJson })) return;
     if (await handleEmma(request, response, url, emma, { readJson, send: sendJson, changed: () => syncPersonas(store, runtime) })) return;
     if (await handleTwin(request, response, url, twin, { readJson, send: sendJson })) return;
     if (await handleMonitoring(request, response, url.pathname, monitoring, { readJson, send: sendJson })) return;
@@ -2166,6 +2175,7 @@ export async function startApp(options: {
       filesDir: options.filesDir,
       outputDir: options.outputDir,
       tavilyKey: new SystemTavilyKey(),
+      firecrawlKey: new SystemTavilyKey("firecrawl"),
     });
   } catch (error) {
     store.close();
@@ -2201,7 +2211,7 @@ if (
   const store = new SqliteRunStore(process.env.DB_PATH ?? "agent-ia.db");
   const server = createMonitoringServer(
     createRuntime(new SystemCredentialStore(), store),
-    { store, tavilyKey: new SystemTavilyKey() },
+    { store, tavilyKey: new SystemTavilyKey(), firecrawlKey: new SystemTavilyKey("firecrawl") },
   );
   server.once("close", () => store.close());
   const shutdown = () => {

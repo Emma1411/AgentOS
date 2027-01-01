@@ -23,8 +23,9 @@ export interface TavilyKey {
 
 /** Coffre du système, comme pour les clés des modèles. */
 export class SystemTavilyKey implements TavilyKey {
+  constructor(private readonly account = "tavily") {}
   private entry() {
-    return new Entry("AgentIA", "tavily", {
+    return new Entry("AgentIA", this.account, {
       linux: { store: "secret-service" },
     });
   }

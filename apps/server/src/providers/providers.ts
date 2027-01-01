@@ -11,6 +11,7 @@ export const PROVIDERS = {
   together: { name: "Together AI", baseUrl: "https://api.together.xyz/v1", envVar: "TOGETHER_API_KEY", defaultModel: "" },
   fireworks: { name: "Fireworks", baseUrl: "https://api.fireworks.ai/inference/v1", envVar: "FIREWORKS_API_KEY", defaultModel: "" },
   cerebras: { name: "Cerebras", baseUrl: "https://api.cerebras.ai/v1", envVar: "CEREBRAS_API_KEY", defaultModel: "" },
+  ollama: { name: "Ollama (local)", baseUrl: "http://127.0.0.1:11434/v1", envVar: "OLLAMA_API_KEY", defaultModel: "" },
 } as const;
 
 export type ModelProviderId = keyof typeof PROVIDERS;
