@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MonitoringRuntime } from "@agentflow/agents";
+import { ConfigurableOpenAIProvider } from "../server.js";
 import { FirecrawlService } from "../extensions/firecrawl.js";
 import { MissionService } from "../missions/missions.js";
 import { SqliteRunStore } from "../persistence/run-store.js";
@@ -26,7 +28,7 @@ describe("SkillCatalog et Firecrawl", () => {
   let library: LibraryService;
   beforeEach(() => {
     store = new SqliteRunStore();
-    library = new LibraryService(store, new MissionService(store));
+    library = new LibraryService(store, new MissionService(store, new MonitoringRuntime(new ConfigurableOpenAIProvider("cle-fictive-locale"))));
   });
   afterEach(() => store.close());
 
