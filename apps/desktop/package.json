@@ -1,6 +1,5 @@
 {
-  "name": "agentflow-desktop",
-  "productName": "AgentFlow",
+  "name": "agent-ia-desktop",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -8,18 +7,11 @@
   "scripts": {
     "prestart": "npm run build --prefix ../..",
     "start": "electron .",
-    "test": "node --test paths.test.mjs",
     "prepackage": "npm run build --prefix ../.. && node stage.mjs",
     "package": "electron-builder --publish never"
   },
   "devDependencies": {
     "electron": "45.8.2",
     "electron-builder": "26.18.1"
-  },
-  "overrides": {
-    "tar": "8.2.3",
-    "minimatch@^9.0.3": "11.0.31",
-    "minimatch@^10.2.5": "11.0.31",
-    "semver@~7.7.3": "7.8.6"
   }
 }

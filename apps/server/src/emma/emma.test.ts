@@ -197,7 +197,7 @@ describe("API HTTP Emma", () => {
     expect(complete).toHaveBeenCalledTimes(9);
   });
 
-  it("refuse les appels concurrents de deux agents d'une même session avant épuisement", async () => {
+  it("met en file les appels concurrents d'une même session", async () => {
     const teamPlan = { ...plan, agents: [plan.agents[0], { ...plan.agents[0], name: "Rédacteur", kind: "writing" }] };
     replies.push(JSON.stringify(question), JSON.stringify(teamPlan));
     const created = await approve(await forcePlan((await create(10000)).id));
@@ -216,21 +216,81 @@ describe("API HTTP Emma", () => {
     });
     const options = { history: [{ role: "user" as const, content: "Analyse" }], contextVariables: {}, signal: new AbortController().signal };
     const pending = config.complete({ ...options, agent: first });
+    let queued: Promise<unknown> | undefined;
     try {
       await entered;
       expect(await (await request(sessionPath(created.id))).json()).toMatchObject({ usedTokens: 1200, budgetTokens: 10000 });
-      await expect(config.complete({ ...options, agent: second })).rejects.toThrow("Un appel du plan Emma est déjà en cours.");
-      // Un refus ne doit pas libérer le verrou détenu par le premier appel.
-      await expect(config.complete({ ...options, agent: second })).rejects.toThrow("Un appel du plan Emma est déjà en cours.");
+      replies.push("Suite terminée");
+      queued = config.complete({ ...options, agent: second });
+      await new Promise((resolve) => setImmediate(resolve));
       expect(complete).toHaveBeenCalledTimes(3);
     } finally {
       release();
       await pending;
     }
-    replies.push("Suite terminée");
-    await expect(config.complete({ ...options, agent: second })).resolves.toBeDefined();
+    await expect(queued).resolves.toBeDefined();
     expect(await (await request(sessionPath(created.id))).json()).toMatchObject({ usedTokens: 2400, budgetTokens: 10000 });
     expect(complete).toHaveBeenCalledTimes(4);
+  });
+
+  it("revérifie le budget pour les appels en attente et libère la file après refus", async () => {
+    replies.push(JSON.stringify(question), JSON.stringify(plan));
+    const created = await approve(await forcePlan((await create(1800)).id));
+    const agent = runtime.getAgent(created.created!.agentIds[0])!.agent;
+    let release!: () => void;
+    let started!: () => void;
+    const waiting = new Promise<void>((resolve) => { release = resolve; });
+    const entered = new Promise<void>((resolve) => { started = resolve; });
+    complete.mockImplementationOnce(async () => {
+      started();
+      await waiting;
+      return { choices: [{ message: { role: "assistant", content: "Terminé" } }],
+        usage: { prompt_tokens: 300, completion_tokens: 300, total_tokens: 600 } } as never;
+    });
+    const options = { agent, history: [{ role: "user" as const, content: "Analyse" }], contextVariables: {}, signal: new AbortController().signal };
+    const pending = config.complete(options);
+    await entered;
+    const queued = config.complete(options);
+    const rejected = expect(queued).rejects.toThrow("Budget Emma épuisé.");
+    release();
+    await pending;
+    await rejected;
+    expect(complete).toHaveBeenCalledTimes(3);
+    expect((await request(`${sessionPath(created.id)}/plan`, "PUT", { budgetTokens: 3000 })).status).toBe(200);
+    replies.push("Reprise");
+    await expect(config.complete(options)).resolves.toBeDefined();
+    expect(complete).toHaveBeenCalledTimes(4);
+  });
+
+  it("ne lance pas un appel annulé dans la file et laisse passer le suivant", async () => {
+    replies.push(JSON.stringify(question), JSON.stringify(plan));
+    const created = await approve(await forcePlan((await create(10000)).id));
+    const agent = runtime.getAgent(created.created!.agentIds[0])!.agent;
+    let release!: () => void;
+    let started!: () => void;
+    const waiting = new Promise<void>((resolve) => { release = resolve; });
+    const entered = new Promise<void>((resolve) => { started = resolve; });
+    complete.mockImplementationOnce(async () => {
+      started();
+      await waiting;
+      return { choices: [{ message: { role: "assistant", content: "Terminé" } }],
+        usage: { prompt_tokens: 300, completion_tokens: 300, total_tokens: 600 } } as never;
+    });
+    const controller = new AbortController();
+    const options = { agent, history: [{ role: "user" as const, content: "Analyse" }], contextVariables: {}, signal: new AbortController().signal };
+    const pending = config.complete(options);
+    await entered;
+    const cancelled = config.complete({ ...options, signal: controller.signal });
+    const rejected = expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    replies.push("Suite");
+    const next = config.complete(options);
+    controller.abort();
+    release();
+    await pending;
+    await rejected;
+    await expect(next).resolves.toBeDefined();
+    expect(complete).toHaveBeenCalledTimes(4);
+    expect(await (await request(sessionPath(created.id))).json()).toMatchObject({ usedTokens: 2400 });
   });
 
   it("refuse atomiquement undo si un agent a été modifié", async () => {

@@ -91,7 +91,7 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
   private selectedModel: string = DEFAULT_MODELS.openai;
   private activeRuns = 0;
   /** Budget partagé par les agents d'une équipe créée par Emma. */
-  guard?: { check(agent: Agent): void; record(agent: Agent, tokens: number): void; release(agent: Agent): void };
+  guard?: { acquire(agent: Agent): Promise<() => void>; record(agent: Agent, tokens: number): void };
 
   constructor(
     initialKey?: string,
@@ -222,16 +222,16 @@ export class ConfigurableOpenAIProvider implements AgentModelProvider {
       provider = this.createProvider(key, providerId);
       this.providers.set(providerId, provider);
     }
-    try {
-      this.guard?.check(options.agent);
-    } catch (error) {
-      return Promise.reject(error);
-    }
-    return Promise.resolve().then(() => provider.complete({ ...options, agent: withPersona(options.agent) })).then((completion) => {
+    const call = () => Promise.resolve().then(() => {
+      options.signal?.throwIfAborted();
+      return provider.complete({ ...options, agent: withPersona(options.agent) });
+    }).then((completion) => {
       this.guard?.record(options.agent, completion.usage?.total_tokens ??
         Math.ceil(JSON.stringify([options.history, completion.choices]).length / 4));
       return completion;
-    }).finally(() => this.guard?.release(options.agent));
+    });
+    if (!this.guard) return call();
+    return this.guard.acquire(options.agent).then((release) => call().finally(release));
   }
 }
 

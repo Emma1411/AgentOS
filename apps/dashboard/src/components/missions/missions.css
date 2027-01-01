@@ -1,0 +1,8 @@
+.missions { max-width: 760px; margin: 0 auto; color: #14213d; }
+.missions h2, .missions h3 { color: #0b2a6b; }
+.missions article { background: #fff; border: 1px solid #d8e3f3; border-radius: 12px; padding: 12px 16px; margin: 10px 0; }
+.missions label { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.missions input, .missions select, .missions textarea, .missions button { font: inherit; padding: 8px 12px; border: 1px solid #d8e3f3; border-radius: 8px; background: #fff; color: #14213d; }
+.missions button { margin-right: 8px; }
+.missions pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.missions [role='alert'] { color: #b42318; }

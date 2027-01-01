@@ -101,15 +101,12 @@ function model(value: unknown, fallback: ModelProviderId): EmmaModel {
 /** Service local : l'appelant doit raccorder les routes et la garde au fournisseur. */
 export class EmmaService {
   private readonly busy = new Set<string>();
-  private readonly inFlight = new Set<string>();
+  /** Fin du dernier appel en file, par session. */
+  private readonly queue = new Map<string, Promise<void>>();
   private readonly links = new Map<string, string>();
   readonly guard = {
-    check: (agent: Agent): void => this.check(agent),
+    acquire: (agent: Agent): Promise<() => void> => this.acquire(agent),
     record: (agent: Agent, tokens: number): void => this.record(agent, tokens),
-    release: (agent: Agent): void => {
-      const id = (agent as MarkedAgent).emmaSessionId;
-      if (id) this.inFlight.delete(id);
-    },
   };
 
   constructor(
@@ -347,8 +344,29 @@ export class EmmaService {
     const session = this.get(id);
     if (session.status === "undone") throw new MissionError(409, "Session Emma annulée.");
     if (session.usedTokens >= session.budgetTokens) throw new MissionError(409, "Budget Emma épuisé.");
-    if (this.inFlight.has(id)) throw new MissionError(409, "Un appel du plan Emma est déjà en cours.");
-    this.inFlight.add(id);
+  }
+
+  /** Les appels d'un même plan passent un par un : le budget est vérifié avant chacun. */
+  private acquire(agent: Agent): Promise<() => void> {
+    const id = (agent as MarkedAgent).emmaSessionId;
+    if (!id) return Promise.resolve(() => {});
+    const previous = this.queue.get(id) ?? Promise.resolve();
+    let done!: () => void;
+    const tail = previous.then(() => new Promise<void>((resolve) => { done = resolve; }));
+    this.queue.set(id, tail);
+    return previous.then(() => {
+      const release = () => {
+        done();
+        if (this.queue.get(id) === tail) this.queue.delete(id);
+      };
+      try {
+        this.check(agent);
+      } catch (error) {
+        release();
+        throw error;
+      }
+      return release;
+    });
   }
   private record(agent: Agent, tokens: number): void {
     const id = (agent as MarkedAgent).emmaSessionId;

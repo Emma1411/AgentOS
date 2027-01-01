@@ -1,7 +1,5 @@
 appId: com.agentia.app
-productName: AgentFlow
-extraMetadata:
-  homepage: https://github.com/Emma1411/AgentOS
+productName: AgentIA
 directories:
   app: stage
   output: release
@@ -18,16 +16,9 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   deleteAppDataOnUninstall: false
-  createDesktopShortcut: always
-  createStartMenuShortcut: true
-  shortcutName: AgentFlow
 mac:
   target: dmg
   category: public.app-category.productivity
 linux:
-  target:
-    - AppImage
-    - deb
-    - rpm
+  target: AppImage
   category: Utility
-  maintainer: AgentFlow <Emma1411@users.noreply.github.com>
