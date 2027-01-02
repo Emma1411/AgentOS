@@ -1,9 +1,10 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import PlanCard, { type PlanProposal } from './PlanCard'
+import { inLocalDateRange } from '../../utils/dates'
 import '../missions/missions.css'
 
 interface Named { id: string; name: string }
-interface Summary { id: string; coordinatorId: string; title: string }
+interface Summary { id: string; coordinatorId: string; title: string; updatedAt?: string | null }
 interface Snapshot {
   id: string
   coordinatorId: string
@@ -30,6 +31,9 @@ export default function DiscussionsView({ fixedWorkspace }: { fixedWorkspace?: s
   const [openId, setOpenId] = useState('')
   const [chat, setChat] = useState<Snapshot>()
   const [text, setText] = useState('')
+  const [query, setQuery] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [offline, setOffline] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -118,12 +122,16 @@ export default function DiscussionsView({ fixedWorkspace }: { fixedWorkspace?: s
       <button type="button" disabled={busy || !coordinator} onClick={create}>Nouvelle conversation</button>
       {!coordinator && <p>Aucun agent ici : crée une équipe avec <a href="#emma">Emma</a>.</p>}
       {list.length > 0 && (
+        <><label>Rechercher une conversation<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <label>Dernier message depuis le<input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /></label>
+        <label>Dernier message jusqu’au<input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /></label>
+        {(fromDate || toDate) && <p>Les conversations sans message sont exclues de ce filtre.</p>}
         <label>Conversation
           <select value={openId} onChange={(e) => setOpenId(e.target.value)}>
             <option value="">Choisir</option>
-            {list.map((item) => <option key={item.id} value={item.id}>{item.title} — {nameOf(item.coordinatorId)}</option>)}
+            {list.filter((item) => item.id === openId || (item.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) && inLocalDateRange(item.updatedAt, fromDate, toDate))).map((item) => <option key={item.id} value={item.id}>{item.title} — {nameOf(item.coordinatorId)}{item.updatedAt ? ` — ${new Date(item.updatedAt).toLocaleDateString('fr-CA')}` : ''}</option>)}
           </select>
-        </label>
+        </label></>
       )}
 
       {openId && (

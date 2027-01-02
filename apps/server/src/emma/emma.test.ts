@@ -109,6 +109,20 @@ describe("API HTTP Emma", () => {
     expect(await blocked.json()).toMatchObject({ error: "Budget Emma épuisé." });
   });
 
+  it("conseille un agent existant sans modifier ses skills ni le budget de sa session", async () => {
+    replies.push(JSON.stringify(question), JSON.stringify(plan));
+    const created = await approve(await forcePlan((await create()).id));
+    const id = created.created!.agentIds[0];
+    expect((await request('/api/skill-advice/agent/inconnu', 'POST', {})).status).toBe(404);
+    expect((await request(`/api/skill-advice/agent/${id}`, 'POST')).status).toBe(415);
+    replies.push(JSON.stringify({ agents: [{ index: 0, skills: [{ id: 0, reason: 'Adapté' }] }] }));
+    const response = await request(`/api/skill-advice/agent/${id}`, 'POST', {});
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([{ agentId: id, agentName: 'Analyste', skills: [expect.objectContaining({ name: 'test', reason: 'Adapté' })] }]);
+    expect(await (await request(`/api/agents/${id}/skills`)).json()).toEqual({ skills: [] });
+    expect(await (await request(sessionPath(created.id))).json()).toMatchObject({ usedTokens: 1200 });
+  });
+
   it("clarifie, propose, contrôle la révision, crée puis annule l'équipe", async () => {
     replies.push(JSON.stringify(question), JSON.stringify({ ready: true }), JSON.stringify(plan));
     const initial = await create();

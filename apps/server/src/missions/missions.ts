@@ -39,6 +39,8 @@ export interface Task {
 export interface Mission {
   id: string
   workspaceId: string
+  /** Les anciennes missions peuvent ne pas avoir de date de création. */
+  createdAt?: string
   coordinatorId: string
   objective: string
   budget: MissionBudget
@@ -161,7 +163,7 @@ export class MissionService {
       }
     }
     const mission: Mission = {
-      id: randomUUID(), workspaceId, coordinatorId, objective: objective.trim(), budget,
+      id: randomUUID(), workspaceId, coordinatorId, objective: objective.trim(), budget, createdAt: new Date().toISOString(),
       consumption: { tokens: 0, toolCalls: 0 }, status: 'draft', tasks: structuredClone(tasks),
     }
     this.save(mission)
@@ -186,6 +188,39 @@ export class MissionService {
     if (deferPump) queueMicrotask(() => this.pump())
     else this.pump()
     return this.get(workspaceId, id)
+  }
+
+  rerun(workspaceId: string, id: string, key: string): Mission {
+    const mission = this.get(workspaceId, id)
+    if (!['completed', 'partial', 'failed', 'cancelled'].includes(mission.status)) {
+      throw new MissionError(409, 'Seule une mission terminée peut être relancée.')
+    }
+    if (!mission.tasks.some((task) => task.key === key)) throw new MissionError(404, 'Tâche introuvable.')
+    if (!this.hooks.ready()) throw new MissionError(503, 'Aucun fournisseur de modèle configuré.')
+    const affected = new Set([key])
+    let size: number
+    do {
+      size = affected.size
+      for (const task of mission.tasks) {
+        if (task.dependsOn.some((dependency) => affected.has(dependency))) affected.add(task.key)
+      }
+    } while (affected.size !== size)
+    for (const task of mission.tasks) {
+      if (!affected.has(task.key)) continue
+      task.status = 'pending'
+      task.attempts = 0
+      delete task.result
+      delete task.error
+      delete task.sideEffect
+      delete task.notNeeded
+      delete task.replaced
+    }
+    mission.status = 'draft'
+    delete mission.result
+    delete mission.error
+    delete mission.unverifiedSources
+    this.save(mission)
+    return this.start(workspaceId, id)
   }
 
   /** La pause prend effet à la fin de l'étape en cours, pour ne rien interrompre à moitié. */
@@ -561,13 +596,13 @@ export async function handleMissions(
   request: IncomingMessage, response: ServerResponse, path: string,
   service: MissionService, http: MissionHttp,
 ): Promise<boolean> {
-  const match = path.match(/^\/api\/workspaces\/([\w-]+)\/missions(?:\/([\w-]+)(?:\/(start|pause|resume|cancel))?)?$/)
+  const match = path.match(/^\/api\/workspaces\/([\w-]+)\/missions(?:\/([\w-]+)(?:\/(start|pause|resume|cancel)|\/tasks\/([^/]+)\/(rerun))?)?$/)
   if (!match) return false
-  const [, workspaceId, id, action] = match
+  const [, workspaceId, id, action, encodedKey, taskAction] = match
   try {
-    if (request.method === 'GET' && !action) {
+    if (request.method === 'GET' && !action && !taskAction) {
       http.send(response, 200, id ? service.get(workspaceId, id) : service.list(workspaceId))
-    } else if (request.method === 'POST' && (action || !id)) {
+    } else if (request.method === 'POST' && (action || taskAction || !id)) {
       if (!/^application\/json\s*(?:;|$)/i.test(request.headers['content-type'] ?? '')) {
         http.send(response, 415, { error: 'Le type de contenu doit être application/json.' })
         return true
@@ -575,6 +610,11 @@ export async function handleMissions(
       const body = await http.readJson(request, response)
       if (!body) return true
       if (!id) http.send(response, 201, service.create(workspaceId, body))
+      else if (taskAction === 'rerun') {
+        let key: string
+        try { key = decodeURIComponent(encodedKey) } catch { throw new MissionError(400, 'Clé de tâche invalide.') }
+        http.send(response, 202, service.rerun(workspaceId, id, key))
+      }
       else if (action === 'start') http.send(response, 202, service.start(workspaceId, id))
       else if (action === 'pause') http.send(response, 202, service.pause(workspaceId, id))
       else if (action === 'resume') http.send(response, 202, service.resume(workspaceId, id, body))

@@ -71,6 +71,7 @@ import { MemoryTavilyKey, SearchService, SystemTavilyKey, handleSearch, type Tav
 import { FirecrawlService, handleFirecrawl } from "./extensions/firecrawl.js";
 import { SkillCatalog, handleSkillCatalog } from "./library/skill-catalog.js";
 import { handleTrash } from "./trash/trash.js";
+import { handleBackup } from "./persistence/backup-http.js";
 
 const MAX_BODY_BYTES = 131_072; // assez pour une compétence longue
 const MAX_FINISHED_RUNS = 100;
@@ -650,10 +651,12 @@ export function createMonitoringServer(
       return;
     }
 
+    if (handleBackup(request, response, url.pathname, store)) return;
     if (await handleFirecrawl(request, response, url.pathname, firecrawl, { readJson, send: sendJson })) return;
     if (await handleSkillCatalog(request, response, url.pathname, skillCatalog, { readJson, send: sendJson })) return;
     if (await handleSkillAdvice(request, response, url.pathname, {
       emma, runtime, catalog: skillCatalog,
+      agent: (id) => store.listAgents().find((item) => item.id === id),
       selection: () => {
         const current = config?.publicConfiguration();
         return { provider: current?.provider ?? "openai", model: current?.model || PROVIDERS.openai.defaultModel };

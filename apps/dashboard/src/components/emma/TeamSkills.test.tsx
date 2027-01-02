@@ -8,6 +8,15 @@ const response = (body: unknown, status = 200) => ({ ok: status < 400, json: asy
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('TeamSkills', () => {
+  it('suggère pour un agent individuel', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response([{ agentId: 'a1', agentName: 'Alice', skills: [skill] }]))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<TeamSkills agentId="a1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Suggérer des skills' }))
+    expect(await screen.findByText('⚠ Attention')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/skill-advice/agent/a1', expect.objectContaining({ method: 'POST' }))
+  })
+
   it('prévisualise, permet de choisir puis installe une seule fois et attribue sans écraser', async () => {
     const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === '/api/skill-advice/s1') return response([

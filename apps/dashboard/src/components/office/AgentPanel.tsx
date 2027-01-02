@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import LibraryView from '../library/LibraryView'
+import TeamSkills from '../emma/TeamSkills'
+import AgentScenarios from './AgentScenarios'
+import AgentEvolution from './AgentEvolution'
 import AgentActions from './AgentActions'
 import './panel.css'
 
@@ -31,6 +34,8 @@ export default function AgentPanel({ agentId, workspaceId, onClose }: { agentId:
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
   const [library, setLibrary] = useState(false)
+  const [scenarios, setScenarios] = useState(false)
+  const [evolution, setEvolution] = useState(false)
   const base = `/api/agents/${agentId}`
   const profilePath = `/api/workspaces/${workspaceId}/agents/${agentId}`
 
@@ -111,6 +116,7 @@ export default function AgentPanel({ agentId, workspaceId, onClose }: { agentId:
           </select>
           <button type="button" onClick={() => { if (library) void load().catch((cause: unknown) => setStatus(`⚠ ${cause instanceof Error ? cause.message : 'Serveur injoignable.'}`)); setLibrary(!library) }}>{library ? 'Fermer la bibliothèque' : 'Chercher un skill en ligne'}</button>
           {library && <LibraryView />}
+          <TeamSkills key={`${agentId}:${agent.instructions}`} agentId={agentId} onInstalled={load} />
           <h4>Outils</h4>
           {catalog.map((name) => {
             const tool = tools.find((item) => item.toolName === name)
@@ -124,6 +130,10 @@ export default function AgentPanel({ agentId, workspaceId, onClose }: { agentId:
             )
           })}
           <AgentActions agentId={agentId} workspaceId={workspaceId} />
+          <button type="button" aria-expanded={scenarios} onClick={() => setScenarios(!scenarios)}>{scenarios ? 'Masquer les scénarios' : 'Tester avec des scénarios'}</button>
+          {scenarios && <AgentScenarios key={`${workspaceId}:${agentId}`} workspaceId={workspaceId} agentId={agentId} />}
+          <button type="button" aria-expanded={evolution} onClick={() => setEvolution(!evolution)}>{evolution ? 'Masquer les versions' : 'Comparer les versions'}</button>
+          {evolution && <AgentEvolution key={`${workspaceId}:${agentId}`} workspaceId={workspaceId} agentId={agentId} onChanged={load} />}
           <button type="button" className="danger" onClick={remove}>Supprimer l’agent</button>
         </fieldset>
       )}

@@ -7,6 +7,7 @@ vi.mock('../emma/EmmaView', () => ({ default: () => <h2>Emma</h2> }))
 vi.mock('../office/OfficeView', () => ({ default: () => <h2>Bureau</h2> }))
 vi.mock('../settings/SettingsView', () => ({ default: () => <h2>Réglages</h2> }))
 vi.mock('../settings/SettingsExtras', () => ({ default: () => null }))
+vi.mock('./Notifications', () => ({ default: () => null }))
 
 afterEach(() => { cleanup(); history.replaceState(null, '', '/') })
 

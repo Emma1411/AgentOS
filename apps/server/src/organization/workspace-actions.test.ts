@@ -64,13 +64,16 @@ describe("actions des workspaces", () => {
   });
 
   it("archive sans effacer et restaure même le dernier workspace", async () => {
+    expect(await (await fetch(`${base.replace('/workspaces', '')}/archived-workspaces`)).json()).toEqual([]);
     expect((await request("/missing/archive", "POST")).status).toBe(404);
     expect((await request(`/${workspaceId}/archive`, "POST")).status).toBe(200);
     expect(await (await request("")).json()).toEqual([]);
+    expect(await (await fetch(`${base.replace('/workspaces', '')}/archived-workspaces`)).json()).toEqual([{ id: workspaceId, name: "Source" }]);
     expect(service.getWorkspace(workspaceId).name).toBe("Source");
     expect(store.connection.prepare("SELECT * FROM org_units WHERE workspace_id = ?").all(workspaceId)).toHaveLength(3);
     expect((await request(`/${workspaceId}/unarchive`, "POST")).status).toBe(200);
     expect(await (await request("")).json()).toEqual([expect.objectContaining({ id: workspaceId })]);
+    expect(await (await fetch(`${base.replace('/workspaces', '')}/archived-workspaces`)).json()).toEqual([]);
   });
 
   it("annule toute duplication en cas d’erreur SQL", async () => {
