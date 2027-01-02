@@ -61,6 +61,27 @@ describe("chat", () => {
     expect((await chat.send(id, { content: "où en est la mission ?", key: "k2" })).content).toContain("completed");
   });
 
+  it("valide et enregistre les modifications avant le lancement", async () => {
+    const { chat, missions, workspaceId, id } = setup();
+    const { proposalId } = await chat.send(id, { content: "fais A", key: "k1" });
+    const original = chat.proposals(id)[0];
+    for (const tasks of [
+      [],
+      [{ key: "t1", agentId: "ceo", description: "interdit" }],
+      [{ key: "t1", agentId: "dev", description: "" }],
+      [{ key: "t1", agentId: "dev", description: "x", dependsOn: ["t2"] }],
+    ]) {
+      expect(() => chat.edit(proposalId!, { tasks })).toThrow(expect.objectContaining({ status: 400 }));
+      expect(chat.proposals(id)[0]).toEqual(original);
+    }
+    const edited = chat.edit(proposalId!, { tasks: [{ key: "t2", agentId: "dev", description: "nouveau", dependsOn: [] }] });
+    expect(chat.proposals(id)[0]).toEqual(edited);
+    const approved = chat.approve(proposalId!);
+    expect(missions.get(workspaceId, approved.missionId!).tasks[0]).toMatchObject({ key: "t2", description: "nouveau" });
+    expect(() => chat.edit(proposalId!, { tasks: edited.tasks })).toThrow(expect.objectContaining({ status: 409 }));
+    await missions.wait(approved.missionId!);
+  });
+
   it("remplace l'ancien plan et annule avec « arrête tout »", async () => {
     const { chat, id } = setup();
     const first = await chat.send(id, { content: "fais A", key: "k1" });

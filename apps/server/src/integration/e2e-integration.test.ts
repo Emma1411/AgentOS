@@ -145,8 +145,13 @@ describe("intégration HTTP : conversation et mission persistantes", () => {
     expect(await request<Mission[]>(`${root}/missions`, 200)).toEqual([]);
     expect(complete).toHaveBeenCalledTimes(2);
 
+    const proposalPath = `/api/proposals/${reply.proposalId}`;
+    await request(proposalPath, 400, "PUT", { tasks: [{ key: "t1", agentId: coordinator.id, description: "Invalide" }] });
+    const edited = await request<Proposal>(proposalPath, 200, "PUT", { tasks: [{ key: "t1", agentId: worker.id, description: "Réaliser le travail modifié", dependsOn: [] }] });
+    expect(edited.tasks[0].description).toBe("Réaliser le travail modifié");
     const approved = await request<Proposal>(`/api/proposals/${reply.proposalId}/approve`, 202, "POST", {});
     expect(approved).toMatchObject({ id: reply.proposalId, status: "approved", missionId: expect.any(String) });
+    await request(proposalPath, 409, "PUT", { tasks: edited.tasks });
     const missionPath = `${root}/missions/${approved.missionId}`;
     let mission: Mission | undefined;
     await vi.waitFor(async () => {
@@ -157,7 +162,7 @@ describe("intégration HTTP : conversation et mission persistantes", () => {
       id: approved.missionId, workspaceId: workspace.id, coordinatorId: coordinator.id,
       objective: instruction, status: "completed", result: finalResult,
       consumption: { toolCalls: 0 },
-      tasks: [{ key: "t1", agentId: worker.id, status: "completed", attempts: 1, result: taskResult }],
+      tasks: [{ key: "t1", agentId: worker.id, description: "Réaliser le travail modifié", status: "completed", attempts: 1, result: taskResult }],
     });
     expect(complete).toHaveBeenCalledTimes(4);
     const events = await request<Array<{ type: string }>>("/api/events?limit=500", 200);

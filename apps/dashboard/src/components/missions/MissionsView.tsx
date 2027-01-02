@@ -25,9 +25,10 @@ async function api<T>(path: string, body?: object): Promise<T> {
   return data as T
 }
 
-export default function MissionsView() {
+export default function MissionsView({ fixedWorkspace }: { fixedWorkspace?: string }) {
   const [workspaces, setWorkspaces] = useState<Named[]>([])
-  const [workspaceId, setWorkspaceId] = useState('')
+  const [chosenWorkspace, setWorkspaceId] = useState('')
+  const workspaceId = fixedWorkspace || chosenWorkspace
   const [agents, setAgents] = useState<Named[]>([])
   const [allAgents, setAllAgents] = useState<Named[]>([])
   const [missions, setMissions] = useState<Mission[]>([])
@@ -112,11 +113,11 @@ export default function MissionsView() {
       ))}
 
       <article>
-        <label>Workspace
+        {!fixedWorkspace && <label>Workspace
           <select value={id} disabled={busy} onChange={(e) => { generation.current++; setWorkspaceId(e.target.value); setAgents([]); setMissions([]) }}>
             {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
           </select>
-        </label>
+        </label>}
         <label>Coordinateur
           <select value={coordinator} disabled={busy} onChange={(e) => setCoordinatorId(e.target.value)}>
             {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}

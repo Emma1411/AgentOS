@@ -15,6 +15,8 @@ export function useOffice() {
   const [data, setData] = useState<{ chart: Chart; agents: Agent[] }>()
   const [error, setError] = useState('')
   const [loaded, setLoaded] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const refresh = () => setRevision((value) => value + 1)
 
   useEffect(() => {
     const abort = new AbortController()
@@ -22,15 +24,18 @@ export function useOffice() {
     const load = async () => {
       try {
         const list = await get<Workspace[]>('/api/workspaces', abort.signal)
+        if (abort.signal.aborted) return
         setWorkspaces(list)
-        const id = workspaceId || list[0]?.id
+        const id = list.some((item) => item.id === workspaceId) ? workspaceId : list[0]?.id
+        if (workspaceId && id !== workspaceId) setWorkspaceId(id ?? '')
         if (id) {
           const [chart, agents] = await Promise.all([
             get<Chart>(`/api/workspaces/${id}/chart`, abort.signal),
             get<Agent[]>('/api/agents', abort.signal),
           ])
+          if (abort.signal.aborted) return
           setData({ chart, agents })
-        }
+        } else setData(undefined)
         setError('')
         setLoaded(true)
       } catch (cause) {
@@ -40,8 +45,8 @@ export function useOffice() {
     }
     void load()
     return () => { abort.abort(); window.clearTimeout(timer) }
-  }, [workspaceId])
+  }, [workspaceId, revision])
 
   const rooms = useMemo(() => (data ? buildRooms(data.chart, data.agents) : []), [data])
-  return { workspaces, workspaceId, setWorkspaceId, rooms, error, loaded }
+  return { workspaces, workspaceId, setWorkspaceId, rooms, error, loaded, refresh }
 }

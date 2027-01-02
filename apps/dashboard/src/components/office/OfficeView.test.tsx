@@ -24,6 +24,7 @@ let state: {
   workspaces: Workspace[]
   workspaceId: string
   setWorkspaceId: ReturnType<typeof vi.fn>
+  refresh: ReturnType<typeof vi.fn>
   rooms: Room[]
   error: string
   loaded: boolean
@@ -41,7 +42,7 @@ beforeEach(() => {
   })
   state = {
     workspaces: [{ id: 'w1', name: 'Premier' }, { id: 'w2', name: 'Second' }],
-    workspaceId: '', setWorkspaceId: vi.fn(), rooms, error: '', loaded: true,
+    workspaceId: '', setWorkspaceId: vi.fn(), refresh: vi.fn(), rooms, error: '', loaded: true,
   }
   update = vi.fn()
   dispose = vi.fn()
@@ -60,6 +61,19 @@ afterEach(() => {
 })
 
 describe('OfficeView', () => {
+  it('archive le workspace et efface la sélection du bureau', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ id: 'w1' }) })))
+    render(<OfficeView />)
+    fireEvent.click(screen.getByRole('button', { name: /Alice.*Au travail/ }))
+    expect(screen.getByRole('button', { name: /Alice.*Au travail/ })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByLabelText('Actions du workspace'))
+    fireEvent.click(screen.getByRole('button', { name: 'Archiver' }))
+    expect(await screen.findByText(/« Premier » archivé/)).toBeInTheDocument()
+    expect(state.setWorkspaceId).toHaveBeenCalledWith('')
+    expect(state.refresh).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: /Alice.*Au travail/ })).toHaveAttribute('aria-pressed', 'false')
+  })
+
   it('initialise la scène, présente les statuts et synchronise la sélection et les données', () => {
     const { rerender, unmount } = render(<OfficeView />)
     const [host, select] = mocks.createOffice.mock.calls[0] as [HTMLElement, (id: string) => void]

@@ -35,6 +35,31 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('AgentPanel', () => {
+  it('ouvre la bibliothèque et recharge les skills à sa fermeture', async () => {
+    let installed = false
+    const previous = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (path, init) => {
+      if (path === '/api/skill-catalog/find') return json([{ repo: 'repo/test', path: 'skill', name: 'Recherche' }])
+      if (path === '/api/skill-catalog/preview') return json({ repo: 'repo/test', path: 'skill', name: 'Recherche', content: 'Contenu', sha256: 'abc', incompatibilities: [] })
+      if (path === '/api/skill-catalog/install') { installed = true; return json({}) }
+      if (path === '/api/templates?kind=skill' && installed) return json([{ id: 's1', name: 'Écriture' }, { id: 's2', name: 'Analyse' }, { id: 's3', name: 'Recherche' }])
+      return previous(path, init)
+    })
+    render(<AgentPanel agentId="a1" workspaceId="w1" onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Chercher un skill en ligne' }))
+    expect(screen.getByRole('heading', { name: 'Bibliothèque' })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Nom du skill'), { target: { value: 'Recherche' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Rechercher' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Aperçu' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Installer' }))
+    expect(await screen.findByText('✓ Skill installé.')).toBeInTheDocument()
+    const calls = fetchMock.mock.calls.filter(([path]) => path === '/api/templates?kind=skill').length
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer la bibliothèque' }))
+    expect(screen.queryByRole('heading', { name: 'Bibliothèque' })).not.toBeInTheDocument()
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([path]) => path === '/api/templates?kind=skill')).toHaveLength(calls + 1))
+    expect(await screen.findByRole('option', { name: 'Recherche' })).toHaveValue('s3')
+  })
+
   it('édite les champs et le rôle puis gère les skills et permissions', async () => {
     render(<AgentPanel agentId="a1" workspaceId="w1" onClose={() => {}} />)
     const name = await screen.findByLabelText('Nom')

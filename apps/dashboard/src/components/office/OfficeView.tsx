@@ -4,6 +4,7 @@ import type { Status } from '../../interfaces/office'
 import { createOffice } from './scene'
 import SkillsModal from './SkillsModal'
 import AgentPanel from './AgentPanel'
+import WorkspaceMenu from './WorkspaceMenu'
 import './office.css'
 
 const STATES: Record<Status, [string, string, string]> = {
@@ -14,7 +15,7 @@ const STATES: Record<Status, [string, string, string]> = {
 }
 
 export default function OfficeView() {
-  const { workspaces, workspaceId, setWorkspaceId, rooms, error, loaded } = useOffice()
+  const { workspaces, workspaceId, setWorkspaceId, rooms, error, loaded, refresh } = useOffice()
   const [selected, setSelected] = useState<string>()
   const [flat, setFlat] = useState(() => window.innerWidth < 768)
   const [broken, setBroken] = useState(false)
@@ -37,14 +38,17 @@ export default function OfficeView() {
 
   const seats = rooms.flatMap((room) => room.seats.map((seat) => ({ ...seat, room: room.name })))
   const current = seats.find((seat) => seat.id === selected)
+  const activeWorkspace = workspaces.some((item) => item.id === workspaceId) ? workspaceId : workspaces[0]?.id ?? ''
+  const selectWorkspace = (id: string) => { setSelected(undefined); setShowSkills(false); setWorkspaceId(id); refresh() }
 
   return (
     <section className="office space-y-3 text-[#14213D]">
       <header className="flex flex-wrap items-center gap-3">
         <h2 className="text-xl font-semibold text-[#0B2A6B]">Bureau</h2>
-        <select aria-label="Workspace" value={workspaceId || (workspaces[0]?.id ?? '')} onChange={(e) => { setSelected(undefined); setShowSkills(false); setWorkspaceId(e.target.value) }}>
+        <select aria-label="Workspace" value={activeWorkspace} onChange={(e) => { setSelected(undefined); setShowSkills(false); setWorkspaceId(e.target.value) }}>
           {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
         </select>
+        <WorkspaceMenu id={activeWorkspace} name={workspaces.find((item) => item.id === activeWorkspace)?.name ?? ''} onSelect={selectWorkspace} onRefresh={refresh} />
         <button type="button" disabled={broken} onClick={() => setFlat(!flat)}>{list ? 'Vue bureau' : 'Vue liste'}</button>
         <span className="ml-auto text-sm">{seats.filter((s) => s.status === 'running').length} au travail · {seats.length} agents</span>
       </header>
@@ -65,7 +69,7 @@ export default function OfficeView() {
           ))}
         </aside>
       </div>
-      {selected && <AgentPanel key={`${workspaceId}:${selected}`} agentId={selected} workspaceId={workspaceId || (workspaces[0]?.id ?? '')} onClose={() => setSelected(undefined)} />}
+      {selected && activeWorkspace && <AgentPanel key={`${activeWorkspace}:${selected}`} agentId={selected} workspaceId={activeWorkspace} onClose={() => setSelected(undefined)} />}
       {showSkills && current && <SkillsModal agentId={current.id} agentName={current.name} onClose={() => setShowSkills(false)} />}
     </section>
   )

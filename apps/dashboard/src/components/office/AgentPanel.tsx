@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import LibraryView from '../library/LibraryView'
+import AgentActions from './AgentActions'
 import './panel.css'
 
 interface Agent { name: string; instructions: string; model: string }
@@ -28,6 +30,7 @@ export default function AgentPanel({ agentId, workspaceId, onClose }: { agentId:
   const [deleted, setDeleted] = useState(false)
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
+  const [library, setLibrary] = useState(false)
   const base = `/api/agents/${agentId}`
   const profilePath = `/api/workspaces/${workspaceId}/agents/${agentId}`
 
@@ -106,6 +109,8 @@ export default function AgentPanel({ agentId, workspaceId, onClose }: { agentId:
             <option value="" disabled>+ Ajouter un skill</option>
             {skills.filter((skill) => !owned.includes(skill.id)).map((skill) => <option key={skill.id} value={skill.id}>{skill.name}</option>)}
           </select>
+          <button type="button" onClick={() => { if (library) void load().catch((cause: unknown) => setStatus(`⚠ ${cause instanceof Error ? cause.message : 'Serveur injoignable.'}`)); setLibrary(!library) }}>{library ? 'Fermer la bibliothèque' : 'Chercher un skill en ligne'}</button>
+          {library && <LibraryView />}
           <h4>Outils</h4>
           {catalog.map((name) => {
             const tool = tools.find((item) => item.toolName === name)
@@ -118,6 +123,7 @@ export default function AgentPanel({ agentId, workspaceId, onClose }: { agentId:
               </div>
             )
           })}
+          <AgentActions agentId={agentId} workspaceId={workspaceId} />
           <button type="button" className="danger" onClick={remove}>Supprimer l’agent</button>
         </fieldset>
       )}

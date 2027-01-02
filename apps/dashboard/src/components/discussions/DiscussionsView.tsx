@@ -1,14 +1,14 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import PlanCard, { type PlanProposal } from './PlanCard'
 import '../missions/missions.css'
 
 interface Named { id: string; name: string }
 interface Summary { id: string; coordinatorId: string; title: string }
-interface Proposal { id: string; objective: string; status: string; tasks: Array<{ key: string; agentId: string; description: string }> }
 interface Snapshot {
   id: string
   coordinatorId: string
   messages: Array<{ id: string; author: 'user' | 'assistant'; content: string; proposalId?: string }>
-  proposals: Proposal[]
+  proposals: PlanProposal[]
   missions: Array<{ id: string; objective: string; status: string }>
 }
 
@@ -20,7 +20,7 @@ async function api<T>(path: string, method = 'GET', body?: object): Promise<T> {
   return data as T
 }
 
-export default function DiscussionsView() {
+export default function DiscussionsView({ fixedWorkspace }: { fixedWorkspace?: string }) {
   const [workspaces, setWorkspaces] = useState<Named[]>([])
   const [workspaceId, setWorkspaceId] = useState('')
   const [agents, setAgents] = useState<Named[]>([])
@@ -35,7 +35,7 @@ export default function DiscussionsView() {
   const [error, setError] = useState('')
   // même clé tant que le message n'est pas accepté : un nouvel essai ne le duplique pas
   const key = useRef(crypto.randomUUID())
-  const workspace = workspaceId || workspaces[0]?.id || ''
+  const workspace = fixedWorkspace || workspaceId || workspaces[0]?.id || ''
   const team = agents.filter((agent) => members.includes(agent.id))
   const coordinator = members.includes(coordinatorId) ? coordinatorId : team[0]?.id ?? ''
   const nameOf = (id: string) => agents.find((agent) => agent.id === id)?.name ?? 'Agent'
@@ -95,7 +95,6 @@ export default function DiscussionsView() {
       await loadList()
     })
   }
-  const decide = (id: string, action: 'approve' | 'reject') => void run(async () => { await api(`/api/proposals/${id}/${action}`, 'POST', {}) })
   const remove = () => void run(async () => {
     await api(`/api/conversations/${openId}`, 'DELETE')
     setOpenId('')
@@ -106,11 +105,11 @@ export default function DiscussionsView() {
     <section className="missions">
       <h2>Discussions</h2>
       {error && <p role="alert">⚠ {error}</p>}
-      <label>Workspace
+      {!fixedWorkspace && <label>Workspace
         <select value={workspace} onChange={(e) => setWorkspaceId(e.target.value)}>
           {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
         </select>
-      </label>
+      </label>}
       <label>Coordinateur
         <select value={coordinator} onChange={(e) => setCoordinatorId(e.target.value)}>
           {team.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
@@ -136,18 +135,7 @@ export default function DiscussionsView() {
               <article key={message.id}>
                 <strong>{message.author === 'user' ? 'Toi' : nameOf(chat.coordinatorId)}</strong>
                 <pre>{message.content}</pre>
-                {proposal && (
-                  <>
-                    <strong>Plan proposé : {proposal.objective}</strong>
-                    <ol>{proposal.tasks.map((task) => <li key={task.key}>{nameOf(task.agentId)} : {task.description}</li>)}</ol>
-                    {proposal.status === 'pending' ? (
-                      <>
-                        <button type="button" disabled={busy} onClick={() => decide(proposal.id, 'approve')}>Approuver</button>
-                        <button type="button" disabled={busy} onClick={() => decide(proposal.id, 'reject')}>Refuser</button>
-                      </>
-                    ) : <small>{{ approved: '✓ Approuvé', rejected: 'Refusé', superseded: 'Remplacé', expired: 'Expiré' }[proposal.status]}</small>}
-                  </>
-                )}
+                {proposal && <PlanCard key={proposal.id} proposal={proposal} agents={team.filter((agent) => agent.id !== chat.coordinatorId)} busy={busy} />}
               </article>
             )
           })}
