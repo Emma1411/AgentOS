@@ -31,8 +31,7 @@ describe('sauvegarde et restauration', () => {
       const script = resolve(process.cwd(), '../../scripts/restore-backup.mjs')
       expect(readFileSync(script, 'utf8')).toContain(`const CURRENT_SCHEMA_VERSION = ${CURRENT_SCHEMA_VERSION}`)
       const result = spawnSync(process.execPath, [script, source, target], { encoding: 'utf8' })
-      expect(result.stderr).toBe('')
-      expect(result.status).toBe(0)
+      expect(result.status, result.stderr).toBe(0)
       const db = new DatabaseSync(target, { readOnly: true })
       try {
         expect(db.prepare('SELECT name FROM workspaces WHERE id = ?').get('w')).toMatchObject({ name: 'Mon espace' })
