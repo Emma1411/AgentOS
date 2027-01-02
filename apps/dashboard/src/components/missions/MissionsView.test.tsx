@@ -52,6 +52,21 @@ describe('Missions', () => {
     expect(screen.getByText('Aucune mission ne correspond.')).toBeInTheDocument()
   })
 
+  it('encode les identifiants et chemins dans les liens de livrables', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/workspaces') return json([])
+      if (path === '/api/agents') return json([])
+      if (path === '/api/approvals') return json({ approvals: [] })
+      if (path.endsWith('/chart')) return json({ agents: [] })
+      if (path.endsWith('/missions')) return json([{ ...draft, id: 'm/?#', files: [{ path: 'a&b.pdf', size: 12 }] }])
+      throw new Error(path)
+    }))
+    render(<MissionsView fixedWorkspace={'w/"<img>'} />)
+    const link = await screen.findByRole('link', { name: 'a&b.pdf' })
+    expect(link).toHaveAttribute('href', '/api/workspaces/w%2F%22%3Cimg%3E/missions/m%2F%3F%23/files/download?path=a%26b.pdf')
+    expect(document.querySelector('img')).not.toBeInTheDocument()
+  })
+
   it('demande confirmation avant de relancer une tâche terminale', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
     const fetchMock = vi.fn(async (path: string) => {

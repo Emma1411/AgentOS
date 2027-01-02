@@ -60,8 +60,8 @@ export default function MissionsView({ fixedWorkspace }: { fixedWorkspace?: stri
       ])
       const current = workspaceId || spaces[0]?.id
       const [chart, list] = current ? await Promise.all([
-        api<{ agents: Array<{ agentId: string }> }>(`/api/workspaces/${current}/chart`),
-        api<Mission[]>(`/api/workspaces/${current}/missions`),
+        api<{ agents: Array<{ agentId: string }> }>(`/api/workspaces/${encodeURIComponent(current)}/chart`),
+        api<Mission[]>(`/api/workspaces/${encodeURIComponent(current)}/missions`),
       ]) : [{ agents: [] }, []]
       if (request !== generation.current) return
       setWorkspaces(spaces)
@@ -96,17 +96,17 @@ export default function MissionsView({ fixedWorkspace }: { fixedWorkspace?: stri
   }
 
   const coordinator = agents.some((agent) => agent.id === coordinatorId) ? coordinatorId : agents[0]?.id ?? ''
-  const base = `/api/workspaces/${id}/missions`
+  const base = `/api/workspaces/${encodeURIComponent(id)}/missions`
   const visible = [...missions].reverse().filter((mission) =>
     (statusFilter === 'all' || mission.status === statusFilter) && mission.objective.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) &&
     inLocalDateRange(mission.createdAt, fromDate, toDate))
   const count = (statuses: Mission['status'][]) => missions.filter((mission) => statuses.includes(mission.status)).length
   const launch = () => void run(async () => {
     const mission = await api<Mission>(base, { objective, coordinatorId: coordinator, budget: { maxTotalTokens: tokens } })
-    await api(`${base}/${mission.id}/start`, {})
+    await api(`${base}/${encodeURIComponent(mission.id)}/start`, {})
     setObjective('')
   })
-  const act = (mission: Mission, action: string) => void run(() => api(`${base}/${mission.id}/${action}`, {}))
+  const act = (mission: Mission, action: string) => void run(() => api(`${base}/${encodeURIComponent(mission.id)}/${action}`, {}))
 
   return (
     <section className="missions">
@@ -166,7 +166,7 @@ export default function MissionsView({ fixedWorkspace }: { fixedWorkspace?: stri
           </li>)}</ul>
           {mission.result && <details><summary>Résultat</summary><pre>{mission.result}</pre></details>}
           {mission.error && <p role="status">⚠ {mission.error}</p>}
-          {!!mission.files?.length && <div><strong>Livrables</strong><ul>{mission.files.map((file) => <li key={file.path}><a href={`${base}/${mission.id}/files/download?path=${encodeURIComponent(file.path)}`}>{file.path}</a> ({file.size} octets)</li>)}</ul></div>}
+          {!!mission.files?.length && <div><strong>Livrables</strong><ul>{mission.files.map((file) => <li key={file.path}><a href={`${base}/${encodeURIComponent(mission.id)}/files/download?path=${encodeURIComponent(file.path)}`}>{file.path}</a> ({file.size} octets)</li>)}</ul></div>}
           {mission.status === 'draft' && <button type="button" disabled={busy} onClick={() => act(mission, 'start')}>Démarrer</button>}
           {['queued', 'running'].includes(mission.status) && <button type="button" disabled={busy} onClick={() => act(mission, 'pause')}>Pause</button>}
           {mission.status === 'paused' && <button type="button" disabled={busy} onClick={() => act(mission, 'resume')}>Reprendre</button>}
