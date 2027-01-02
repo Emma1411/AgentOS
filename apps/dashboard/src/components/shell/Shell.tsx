@@ -1,24 +1,34 @@
 import { useEffect, useState } from 'react'
-import App from '../../App'
-import DiscussionsView from '../discussions/DiscussionsView'
-import EmmaView from '../emma/EmmaView'
-import LibraryView from '../library/LibraryView'
-import MissionsView from '../missions/MissionsView'
-import OfficeView from '../office/OfficeView'
+import HomeView from '../home/HomeView'
 import SettingsView from '../settings/SettingsView'
+import SettingsExtras from '../settings/SettingsExtras'
+import TeamsView from '../teams/TeamsView'
+import '../missions/missions.css'
 import './shell.css'
 
-const PAGES = { accueil: ['Tableau de bord', App], emma: ['Emma', EmmaView], equipe: ['Équipe', OfficeView], missions: ['Missions', MissionsView], bibliotheque: ['Bibliothèque', LibraryView], discussions: ['Discussions', DiscussionsView], reglages: ['Réglages', SettingsView] } as const
+function SettingsPage() {
+  const [revision, setRevision] = useState(0)
+  const changed = () => setRevision((value) => value + 1)
+  return <><SettingsView refreshVersion={revision} onSaved={changed} /><SettingsExtras refreshVersion={revision} onChanged={changed} /></>
+}
+
+const PAGES = { accueil: ['Accueil', HomeView], equipes: ['Équipes', TeamsView], reglages: ['Réglages', SettingsPage] } as const
 type Page = keyof typeof PAGES
-const fromHash = (): Page => { const name = location.hash.slice(1); return Object.hasOwn(PAGES, name) ? name as Page : 'accueil' }
+// les anciens liens restent valables
+const ALIASES: Record<string, Page> = { emma: 'equipes', equipe: 'equipes' }
+const fromHash = (): Page => {
+  const name = location.hash.slice(1)
+  return Object.hasOwn(PAGES, name) ? name as Page : Object.hasOwn(ALIASES, name) ? ALIASES[name]! : 'accueil'
+}
 
 export default function Shell() {
-  const [page, setPage] = useState(fromHash)
+  const [hash, setHash] = useState(location.hash)
   useEffect(() => {
-    const change = () => setPage(fromHash())
+    const change = () => setHash(location.hash)
     window.addEventListener('hashchange', change)
     return () => window.removeEventListener('hashchange', change)
   }, [])
+  const page = fromHash()
   const Current = PAGES[page][1]
   return (
     <div className="shell">
@@ -26,7 +36,8 @@ export default function Shell() {
         <strong>AgentFlow</strong>
         {Object.entries(PAGES).map(([id, [label]]) => <a key={id} href={`#${id}`} aria-current={id === page ? 'page' : undefined}>{label}</a>)}
       </nav>
-      <div className="shell-page"><Current /></div>
+      {/* la clé rouvre Emma quand on suit un lien #emma */}
+      <div className="shell-page"><Current key={hash === '#emma' ? 'emma' : page} /></div>
     </div>
   )
 }

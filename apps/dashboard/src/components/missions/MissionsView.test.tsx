@@ -8,6 +8,22 @@ const draft = { id: 'm1', objective: 'Analyser', status: 'draft', consumption: {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('Missions', () => {
+  it('charge le workspace imposé sans afficher de sélecteur', async () => {
+    const fetchMock = vi.fn(async (path: string) => {
+      if (path === '/api/workspaces') return json([{ id: 'w1', name: 'Premier' }, { id: 'w2', name: 'Second' }])
+      if (path === '/api/agents') return json([{ id: 'a2', name: 'Bob' }])
+      if (path === '/api/approvals') return json({ approvals: [] })
+      if (path === '/api/workspaces/w2/chart') return json({ agents: [{ agentId: 'a2' }] })
+      if (path === '/api/workspaces/w2/missions') return json([])
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<MissionsView fixedWorkspace="w2" />)
+    expect(await screen.findByRole('option', { name: 'Bob' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Workspace')).not.toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/workspaces/w1/missions')
+  })
+
   it('charge les membres, lance et contrôle une mission et affiche les approbations globales', async () => {
     let status = 'draft'
     let created = false

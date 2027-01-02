@@ -125,6 +125,20 @@ export class ChatService {
     }
   }
 
+  edit(proposalId: string, input: Record<string, unknown>): Proposal {
+    const proposal = this.proposal(proposalId);
+    if (proposal.status !== "pending") throw new MissionError(409, "Ce plan n'est plus en attente.");
+    const { workspaceId, coordinatorId } = this.get(proposal.conversationId);
+    const members = this.missions.members(workspaceId).filter((member) => member.agentId !== coordinatorId);
+    let tasks: Task[];
+    try {
+      tasks = parsePlan(JSON.stringify({ tasks: input.tasks }), new Set(members.map((member) => String(member.agentId))));
+    } catch (error) {
+      throw new MissionError(400, error instanceof Error ? error.message : "Plan invalide.");
+    }
+    return this.saveProposal({ ...proposal, tasks });
+  }
+
   /** Approuver deux fois renvoie la même mission. */
   approve(proposalId: string): Proposal {
     const proposal = this.proposal(proposalId);
@@ -285,7 +299,7 @@ export async function handleChat(
   const route = `${request.method} ${resource}${id ? "/:id" : ""}${action ? `/${action}` : ""}`;
   try {
     let body: Record<string, unknown> = {};
-    if (request.method === "POST") {
+    if (request.method === "POST" || request.method === "PUT") {
       if (!/^application\/json\s*(?:;|$)/i.test(request.headers["content-type"] ?? "")) {
         http.send(response, 415, { error: "Le type de contenu doit être application/json." });
         return true;
@@ -303,6 +317,7 @@ export async function handleChat(
     else if (route === "POST conversations/:id/messages") http.send(response, 201, await service.send(id, body));
     else if (route === "GET conversations/:id/stream") stream(response, service, id);
     else if (route === "DELETE conversations/:id") { service.delete(id); response.writeHead(204).end(); }
+    else if (route === "PUT proposals/:id") http.send(response, 200, service.edit(id, body));
     else if (route === "POST proposals/:id/approve") http.send(response, 202, service.approve(id));
     else if (route === "POST proposals/:id/reject") http.send(response, 200, service.reject(id));
     else http.send(response, 404, { error: "Route introuvable." });

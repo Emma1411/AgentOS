@@ -39,6 +39,25 @@ afterEach(() => {
 })
 
 describe('useOffice', () => {
+  it('vide le bureau si le dernier workspace disparaît puis recharge une restauration', async () => {
+    let list = [workspaces[0]]
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/workspaces') return json(list)
+      if (path === '/api/workspaces/w1/chart') return json(chart('w1'))
+      if (path === '/api/agents') return json(agents)
+      throw new Error(`Unexpected request: ${path}`)
+    }))
+    const { result } = renderHook(() => useOffice())
+    await waitFor(() => expect(result.current.rooms[0]?.seats).toHaveLength(1))
+    list = []
+    act(() => result.current.refresh())
+    await waitFor(() => expect(result.current.rooms).toEqual([]))
+    expect(result.current.workspaces).toEqual([])
+    list = [workspaces[0]]
+    act(() => result.current.refresh())
+    await waitFor(() => expect(result.current.rooms[0]?.seats).toHaveLength(1))
+  })
+
   it('charge le premier workspace, affiche les pièces et change de sélection', async () => {
     const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
       void init

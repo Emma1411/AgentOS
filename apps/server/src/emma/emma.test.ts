@@ -132,6 +132,14 @@ describe("API HTTP Emma", () => {
     const { workspaceId, agentIds } = created.created!;
     expect(await (await request("/api/agents")).json()).toEqual(expect.arrayContaining([expect.objectContaining({ id: agentIds[0], name: "Analyste" })]));
     expect(await (await request("/api/workspaces")).json()).toEqual(expect.arrayContaining([expect.objectContaining({ id: workspaceId, name: plan.workspace })]));
+    const chart = await (await request(`/api/workspaces/${workspaceId}/chart`)).json() as { units: Array<{ id: string; kind: string; parentId: string | null }>; agents: Array<{ agentId: string; teamId: string }> };
+    const organization = chart.units.find((unit) => unit.kind === "organization")!;
+    const department = chart.units.find((unit) => unit.kind === "department")!;
+    const team = chart.units.find((unit) => unit.kind === "team")!;
+    expect(chart.units).toHaveLength(3);
+    expect(department.parentId).toBe(organization.id);
+    expect(team.parentId).toBe(department.id);
+    expect(chart.agents).toEqual(expect.arrayContaining([expect.objectContaining({ agentId: agentIds[0], teamId: team.id })]));
 
     const undo = await request(`${sessionPath(initial.id)}/undo`, "POST", {});
     expect(undo.status).toBe(200);
@@ -350,6 +358,21 @@ describe("API HTTP Emma", () => {
     expect(await (await request("/api/workspaces")).json()).toEqual(expect.arrayContaining([expect.objectContaining({ id: workspaceId })]));
     expect(store.connection.prepare("SELECT name FROM org_units WHERE id = ? AND workspace_id = ?").get("organization-test", workspaceId))
       .toMatchObject({ name: "Organisation conservée" });
+  });
+
+  it("conserve les unités modifiées ou utilisées après leur création", async () => {
+    for (const change of ["rename", "reference"] as const) {
+      replies.push(JSON.stringify(question), JSON.stringify(plan));
+      const created = await approve(await forcePlan((await create()).id));
+      const workspaceId = created.created!.workspaceId;
+      const team = store.connection.prepare("SELECT id FROM org_units WHERE workspace_id = ? AND kind = 'team'").get(workspaceId)!;
+      if (change === "rename") store.connection.prepare("UPDATE org_units SET name = ? WHERE id = ?").run("Modifiée", team.id as string);
+      else store.connection.prepare("INSERT INTO shared_memory (id, workspace_id, team_id, data) VALUES (?, ?, ?, ?)").run("memory-test", workspaceId, team.id as string, "{}");
+      const undo = await request(`${sessionPath(created.id)}/undo`, "POST", {});
+      expect(undo.status).toBe(200);
+      expect(await undo.json()).toMatchObject({ workspaceKept: true });
+      expect(store.connection.prepare("SELECT id FROM org_units WHERE workspace_id = ?").all(workspaceId)).toHaveLength(3);
+    }
   });
 
   it("restaure le budget et bloque au seuil après redémarrage et réouverture SQLite", async () => {

@@ -51,6 +51,21 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('DiscussionsView', () => {
+  it('utilise le workspace imposé sans afficher de sélecteur', async () => {
+    fetchMock.mockImplementation(async (input, init) => {
+      const path = String(input)
+      if (path === '/api/workspaces') return json([{ id: 'w1', name: 'Premier' }, { id: 'w2', name: 'Second' }])
+      if (path === '/api/agents') return json([{ id: 'a2', name: 'Bob' }])
+      if (path === '/api/workspaces/w2/chart') return json({ agents: [{ agentId: 'a2' }] })
+      if (path === '/api/conversations?workspaceId=w2') return json([])
+      throw new Error(`Requête inattendue : ${path} ${init?.method}`)
+    })
+    render(<DiscussionsView fixedWorkspace="w2" />)
+    expect(await screen.findByRole('option', { name: 'Bob' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Workspace')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/conversations?workspaceId=w2', expect.anything())
+  })
+
   it('crée une conversation, reçoit son snapshot, envoie un message et approuve un plan', async () => {
     render(<DiscussionsView />)
     const create = await screen.findByRole('button', { name: 'Nouvelle conversation' })
@@ -67,8 +82,9 @@ describe('DiscussionsView', () => {
       missions: [],
     }))
     expect(await screen.findByText(/Analyser le besoin/)).toBeInTheDocument()
-    expect(screen.getByText(/Bob\s*:\s*Étudier les options/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Approuver' }))
+    expect(screen.getByDisplayValue('Étudier les options')).toBeInTheDocument()
+    expect(screen.getByLabelText('Agent de la tâche 1')).toHaveValue('a2')
+    fireEvent.click(screen.getByRole('button', { name: 'Lancer' }))
     await waitFor(() => expect(decision).toBe('approved'))
     expect(fetchMock).toHaveBeenCalledWith('/api/proposals/p1/approve', expect.objectContaining({ method: 'POST' }))
 

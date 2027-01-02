@@ -43,9 +43,11 @@ import {
   type CredentialStore,
 } from "./providers/credential-store.js";
 import { OrganizationService, handleOrganization } from "./organization/organization.js";
+import { handleWorkspaceActions } from "./organization/workspace-actions.js";
 import { MissionError, MissionService, handleMissions } from "./missions/missions.js";
 import { handleFiles } from "./files/output.js";
 import { updateAgent } from "./agents/agent-update.js";
+import { handleAgentActions } from "./agents/agent-actions.js";
 import { ChatService, handleChat } from "./chat/chat.js";
 import { CollectiveService, handleCollective } from "./collective/collective.js";
 import { KnowledgeService, handleKnowledge } from "./knowledge/knowledge.js";
@@ -689,6 +691,25 @@ export function createMonitoringServer(
       }
       syncPersonas(store, runtime);
     }, sendJson, (agentId, ids) => { library.setSkills(agentId, ids); })) return;
+
+    if (await handleAgentActions(request.method ?? "GET", url.pathname, response, store, runtime, (copy) => {
+      const agent = new Agent({ name: copy.name, instructions: copy.instructions, model: copy.model });
+      if (isProviderId(copy.provider)) Object.assign(agent, { providerId: copy.provider });
+      runtime.registerAgent(copy.id, agent);
+      restoreTools(store, runtime, toolOptions);
+      emma.restore();
+      syncPersonas(store, runtime);
+    }, () => syncPersonas(store, runtime), { readJson: () => readJson(request, response), send: sendJson })) return;
+
+    if (await handleWorkspaceActions(request.method ?? "GET", url.pathname, response, store, (copies) => {
+      for (const copy of copies) {
+        const agent = new Agent({ name: copy.name, instructions: copy.instructions, model: copy.model });
+        if (isProviderId(copy.provider)) Object.assign(agent, { providerId: copy.provider });
+        runtime.registerAgent(copy.id, agent);
+      }
+      restoreTools(store, runtime, toolOptions);
+      syncPersonas(store, runtime);
+    }, sendJson)) return;
 
     if (await handleExtensions(request, response, url, {
       store,

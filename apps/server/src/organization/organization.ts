@@ -30,7 +30,7 @@ export class OrganizationService {
 
   listWorkspaces() {
     return this.db
-      .prepare("SELECT id, name FROM workspaces ORDER BY name, id")
+      .prepare("SELECT id, name FROM workspaces WHERE 'archived:' || id NOT IN (SELECT id FROM settings) ORDER BY name, id")
       .all();
   }
 

@@ -10,7 +10,7 @@ async function api<T>(path: string, body?: object): Promise<T> {
   return data as T
 }
 
-export default function SettingsView() {
+export default function SettingsView({ refreshVersion = 0, onSaved }: { refreshVersion?: number; onSaved?: () => void } = {}) {
   const [providers, setProviders] = useState<Provider[]>([])
   const [current, setCurrent] = useState<{ configured: boolean; provider: string; model: string }>()
   const [apiKey, setApiKey] = useState('')
@@ -25,7 +25,7 @@ export default function SettingsView() {
     setProviders(await api<Provider[]>('/api/providers'))
     setCurrent(await api('/api/config/model-provider'))
   }
-  useEffect(() => { void refresh().catch((error: Error) => setMessage({ ok: false, text: error.message })) }, [])
+  useEffect(() => { void refresh().catch((error: Error) => setMessage({ ok: false, text: error.message })) }, [refreshVersion])
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true)
@@ -57,6 +57,7 @@ export default function SettingsView() {
     setApiKey('')
     reset()
     await refresh()
+    onSaved?.()
     setMessage({ ok: true, text: 'Connexion testée et enregistrée.' })
   })
 
