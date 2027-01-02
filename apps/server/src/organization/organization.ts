@@ -34,6 +34,12 @@ export class OrganizationService {
       .all();
   }
 
+  listArchivedWorkspaces() {
+    return this.db
+      .prepare("SELECT id, name FROM workspaces WHERE 'archived:' || id IN (SELECT id FROM settings) ORDER BY name, id")
+      .all();
+  }
+
   getWorkspace(id: string) {
     const row = this.db
       .prepare("SELECT id, name FROM workspaces WHERE id = ?")
@@ -293,6 +299,17 @@ export async function handleOrganization(
   service: OrganizationService,
   http: OrganizationHttp,
 ): Promise<boolean> {
+  if (path === "/api/archived-workspaces") {
+    if (request.method === "GET") {
+      try {
+        http.send(response, 200, service.listArchivedWorkspaces());
+      } catch {
+        console.error("Erreur du service d’organisation.");
+        http.send(response, 500, { error: "Erreur interne." });
+      }
+    } else http.send(response, 404, { error: "Route introuvable." });
+    return true;
+  }
   const match = path.match(
     /^\/api\/workspaces(?:\/([\w-]+)(?:\/(chart|units|agents)(?:\/([\w-]+))?)?)?$/,
   );

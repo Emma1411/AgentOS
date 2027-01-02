@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SqliteRunStore } from "../persistence/run-store.js";
-import { createMonitoringServer, listenOnLoopback } from "../server.js";
+import { createMonitoringServer } from "../server.js";
+import type { AddressInfo } from "node:net";
 import { MemoryTavilyKey, SearchService } from "./search.js";
 import { collectSources, unverifiedUrls } from "./sources.js";
 
@@ -160,7 +161,8 @@ describe("recherche web", () => {
       tavilyKey: key,
       modelFetch: async () => new Response(JSON.stringify({ results: [] })),
     });
-    const { port } = await listenOnLoopback(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
     const call = (method: string, path: string, body?: object) =>
       fetch(`http://127.0.0.1:${port}${path}`, {
         method,

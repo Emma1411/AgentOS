@@ -10,7 +10,7 @@ async function api<T>(path: string, method = 'GET', body?: object): Promise<T> {
   return data as T
 }
 
-export default function TeamSkills({ sessionId }: { sessionId: string }) {
+export default function TeamSkills({ sessionId, agentId, onInstalled }: { sessionId?: string; agentId?: string; onInstalled?: () => Promise<void> }) {
   const [advice, setAdvice] = useState<Advice[]>()
   const [excluded, setExcluded] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
@@ -25,7 +25,7 @@ export default function TeamSkills({ sessionId }: { sessionId: string }) {
   }
 
   const suggest = () => void run(async () => {
-    setAdvice(await api<Advice[]>(`/api/skill-advice/${sessionId}`, 'POST', {}))
+    setAdvice(await api<Advice[]>(agentId ? `/api/skill-advice/agent/${encodeURIComponent(agentId)}` : `/api/skill-advice/${sessionId}`, 'POST', {}))
     setExcluded([])
   })
 
@@ -46,13 +46,14 @@ export default function TeamSkills({ sessionId }: { sessionId: string }) {
       const own = await api<{ skills: string[] }>(`/api/agents/${agent.agentId}/skills`)
       await api(`/api/agents/${agent.agentId}/skills`, 'PUT', { skills: [...new Set([...own.skills, ...ids])] })
     }
+    await onInstalled?.()
     setAdvice(undefined)
     setMessage('✓ Skills installés et attribués.')
   })
 
   return (
     <div>
-      {!advice && <button type="button" disabled={busy} onClick={suggest}>{busy ? 'Emma cherche…' : 'Proposer des skills à l’équipe'}</button>}
+      {!advice && <button type="button" disabled={busy} onClick={suggest}>{busy ? 'Emma cherche…' : agentId ? 'Suggérer des skills' : 'Proposer des skills à l’équipe'}</button>}
       {message && <p role="status">{message}</p>}
       {advice && (
         <>

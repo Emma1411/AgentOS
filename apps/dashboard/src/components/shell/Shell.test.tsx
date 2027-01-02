@@ -6,6 +6,7 @@ vi.mock('../home/HomeView', () => ({ default: () => <h1>Accueil fictif</h1> }))
 vi.mock('../teams/TeamsView', () => ({ default: () => <h1>Équipes fictives</h1> }))
 vi.mock('../settings/SettingsView', () => ({ default: () => <h1>Réglages fictifs</h1> }))
 vi.mock('../settings/SettingsExtras', () => ({ default: () => null }))
+vi.mock('./Notifications', () => ({ default: () => null }))
 
 afterEach(() => { cleanup(); history.replaceState(null, '', '/') })
 

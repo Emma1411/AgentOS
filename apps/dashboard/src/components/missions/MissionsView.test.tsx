@@ -8,6 +8,71 @@ const draft = { id: 'm1', objective: 'Analyser', status: 'draft', consumption: {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('Missions', () => {
+  it('filtre par date de création sans attribuer de date aux anciennes missions', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/workspaces') return json([{ id: 'w1', name: 'W' }])
+      if (path === '/api/agents') return json([])
+      if (path === '/api/approvals') return json({ approvals: [] })
+      if (path.endsWith('/chart')) return json({ agents: [] })
+      if (path.endsWith('/missions')) return json([
+        { ...draft, id: 'm1', objective: 'Ancienne' },
+        { ...draft, id: 'm2', objective: 'Récente', createdAt: new Date(2027, 0, 4, 12).toISOString() },
+      ])
+      throw new Error(path)
+    }))
+    render(<MissionsView fixedWorkspace="w1" />)
+    expect(await screen.findByText('Ancienne', { selector: 'strong' })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Créées depuis le'), { target: { value: '2027-01-03' } })
+    expect(screen.queryByText('Ancienne', { selector: 'strong' })).not.toBeInTheDocument()
+    expect(screen.getByText('Récente', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.getByText(/anciennes missions sans date/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Créées jusqu’au'), { target: { value: '2027-01-03' } })
+    expect(screen.getByText('Aucune mission ne correspond.')).toBeInTheDocument()
+  })
+
+  it('résume les états, filtre les missions et donne accès aux livrables', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/workspaces') return json([{ id: 'w1', name: 'W' }])
+      if (path === '/api/agents') return json([])
+      if (path === '/api/approvals') return json({ approvals: [] })
+      if (path.endsWith('/chart')) return json({ agents: [] })
+      if (path.endsWith('/missions')) return json([
+        { ...draft, id: 'm1', objective: 'Rapport', status: 'completed', files: [{ path: 'a b.pdf', size: 12 }] },
+        { ...draft, id: 'm2', objective: 'Analyse', status: 'failed', error: 'Budget dépassé' },
+      ])
+      throw new Error(path)
+    }))
+    render(<MissionsView fixedWorkspace="w1" />)
+    expect(await screen.findByText('⚠ Budget dépassé')).toBeInTheDocument()
+    expect(screen.getByLabelText('Tableau de bord des missions')).toHaveTextContent('Terminées : 1 · À vérifier : 1')
+    expect(screen.getByRole('link', { name: 'a b.pdf' })).toHaveAttribute('href', '/api/workspaces/w1/missions/m1/files/download?path=a%20b.pdf')
+    fireEvent.change(screen.getByLabelText('Rechercher une mission'), { target: { value: 'rapport' } })
+    expect(screen.queryByText('Analyse', { selector: 'strong' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('État des missions'), { target: { value: 'failed' } })
+    expect(screen.getByText('Aucune mission ne correspond.')).toBeInTheDocument()
+  })
+
+  it('demande confirmation avant de relancer une tâche terminale', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const fetchMock = vi.fn(async (path: string) => {
+      if (path === '/api/workspaces') return json([{ id: 'w1', name: 'W' }])
+      if (path === '/api/agents') return json([])
+      if (path === '/api/approvals') return json({ approvals: [] })
+      if (path.endsWith('/chart')) return json({ agents: [] })
+      if (path.endsWith('/missions')) return json([{ ...draft, status: 'completed', tasks: [{ key: 'a/b', description: 'Étape', status: 'completed' }] }])
+      if (path.endsWith('/tasks/a%2Fb/rerun')) return json({})
+      throw new Error(path)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<MissionsView fixedWorkspace="w1" />)
+    const button = await screen.findByRole('button', { name: 'Relancer' })
+    fireEvent.click(button)
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/rerun'), expect.anything())
+    fireEvent.click(button)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/workspaces/w1/missions/m1/tasks/a%2Fb/rerun', expect.objectContaining({ method: 'POST' })))
+    expect(confirm).toHaveBeenCalledWith('Relancer cette tâche et celles qui en dépendent ? Ses actions seront refaites.')
+  })
+
   it('charge le workspace imposé sans afficher de sélecteur', async () => {
     const fetchMock = vi.fn(async (path: string) => {
       if (path === '/api/workspaces') return json([{ id: 'w1', name: 'Premier' }, { id: 'w2', name: 'Second' }])

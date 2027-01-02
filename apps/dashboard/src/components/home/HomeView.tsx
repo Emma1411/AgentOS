@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react'
 import DiscussionsView from '../discussions/DiscussionsView'
 import MissionsView from '../missions/MissionsView'
+import UsageView from './UsageView'
+import SchedulesView from './SchedulesView'
 
 export default function HomeView() {
   const [workspaces, setWorkspaces] = useState<Array<{ id: string; name: string }>>()
   const [chosen, setChosen] = useState('')
   const [error, setError] = useState('')
+  const [showUsage, setShowUsage] = useState(false)
+  const [showSchedules, setShowSchedules] = useState(false)
   const workspace = chosen || workspaces?.[0]?.id || ''
 
   useEffect(() => {
@@ -37,6 +41,10 @@ export default function HomeView() {
       </section>
       <DiscussionsView key={workspace} fixedWorkspace={workspace} />
       <MissionsView key={`m-${workspace}`} fixedWorkspace={workspace} />
+      <button type="button" aria-expanded={showSchedules} onClick={() => setShowSchedules(!showSchedules)}>{showSchedules ? 'Masquer les planifications' : 'Planifier des missions'}</button>
+      {showSchedules && <SchedulesView key={`schedules-${workspace}`} workspaceId={workspace} />}
+      <button type="button" aria-expanded={showUsage} onClick={() => setShowUsage(!showUsage)}>{showUsage ? 'Masquer la consommation' : 'Voir la consommation et les coûts'}</button>
+      {showUsage && <UsageView key={`usage-${workspace}`} workspaceId={workspace} />}
     </>
   )
 }

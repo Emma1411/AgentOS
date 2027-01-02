@@ -5,6 +5,7 @@ import { createOffice } from './scene'
 import SkillsModal from './SkillsModal'
 import AgentPanel from './AgentPanel'
 import WorkspaceMenu from './WorkspaceMenu'
+import OrganizationView from './OrganizationView'
 import './office.css'
 
 const STATES: Record<Status, [string, string, string]> = {
@@ -20,6 +21,7 @@ export default function OfficeView() {
   const [flat, setFlat] = useState(() => window.innerWidth < 768)
   const [broken, setBroken] = useState(false)
   const [showSkills, setShowSkills] = useState(false)
+  const [showOrganization, setShowOrganization] = useState(false)
   const host = useRef<HTMLDivElement>(null)
   const office = useRef<ReturnType<typeof createOffice>>(undefined)
   const list = flat || broken
@@ -49,9 +51,11 @@ export default function OfficeView() {
           {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
         </select>
         <WorkspaceMenu id={activeWorkspace} name={workspaces.find((item) => item.id === activeWorkspace)?.name ?? ''} onSelect={selectWorkspace} onRefresh={refresh} />
+        {activeWorkspace && <button type="button" aria-expanded={showOrganization} onClick={() => setShowOrganization(!showOrganization)}>{showOrganization ? 'Masquer l’organisation' : 'Organisation'}</button>}
         <button type="button" disabled={broken} onClick={() => setFlat(!flat)}>{list ? 'Vue bureau' : 'Vue liste'}</button>
         <span className="ml-auto text-sm">{seats.filter((s) => s.status === 'running').length} au travail · {seats.length} agents</span>
       </header>
+      {showOrganization && activeWorkspace && <OrganizationView key={activeWorkspace} workspaceId={activeWorkspace} onChanged={refresh} />}
       {error && <p role="alert" className="text-red-700">⚠ {error} Nouvelle tentative automatique.</p>}
       {broken && <p role="status">La 3D n’est pas disponible sur cet appareil : voici la liste.</p>}
       {!loaded && !error && <p role="status">Chargement…</p>}

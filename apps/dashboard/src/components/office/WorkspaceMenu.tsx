@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 async function api<T>(path: string, method: string, body: object = {}): Promise<T> {
-  const response = await fetch(path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const response = await fetch(path, method === 'GET' ? { method } : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   const data = await response.json()
   if (!response.ok) throw new Error(data.error ?? 'Requête impossible.')
   return data as T
@@ -9,6 +9,7 @@ async function api<T>(path: string, method: string, body: object = {}): Promise<
 
 export default function WorkspaceMenu({ id, name, onSelect, onRefresh }: { id: string; name: string; onSelect: (id: string) => void; onRefresh: () => void }) {
   const [archived, setArchived] = useState<{ id: string; name: string }>()
+  const [archives, setArchives] = useState<Array<{ id: string; name: string }>>()
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -26,14 +27,19 @@ export default function WorkspaceMenu({ id, name, onSelect, onRefresh }: { id: s
   const archive = () => void act(async () => {
     await api(`/api/workspaces/${id}/archive`, 'POST')
     setArchived({ id, name })
+    setArchives((items) => items ? [...items.filter((item) => item.id !== id), { id, name }] : items)
     onSelect('')
   })
-  const undo = () => void act(async () => {
-    if (!archived) return
-    await api(`/api/workspaces/${archived.id}/unarchive`, 'POST')
-    onSelect(archived.id)
-    setArchived(undefined)
+  const restore = (workspaceId: string) => void act(async () => {
+    await api(`/api/workspaces/${workspaceId}/unarchive`, 'POST')
+    setArchives((items) => items?.filter((item) => item.id !== workspaceId))
+    setArchived((item) => item?.id === workspaceId ? undefined : item)
+    onSelect(workspaceId)
   })
+  const showArchives = () => {
+    if (archives) { setArchives(undefined); return }
+    void act(async () => setArchives(await api<Array<{ id: string; name: string }>>('/api/archived-workspaces', 'GET')))
+  }
 
   return (
     <>
@@ -43,8 +49,14 @@ export default function WorkspaceMenu({ id, name, onSelect, onRefresh }: { id: s
         <button type="button" disabled={busy} onClick={create}>Nouveau</button>
         {id && <button type="button" disabled={busy} onClick={duplicate}>Dupliquer</button>}
         {id && <button type="button" disabled={busy} onClick={archive}>Archiver</button>}
+        <button type="button" disabled={busy} aria-expanded={!!archives} onClick={showArchives}>{archives ? 'Masquer les archives' : 'Workspaces archivés'}</button>
+        {archives && <div aria-label="Workspaces archivés">
+          {archives.length === 0 ? <p>Aucun workspace archivé.</p> : <ul>{archives.map((item) => (
+            <li key={item.id}>{item.name} <button type="button" disabled={busy} aria-label={`Restaurer ${item.name}`} onClick={() => restore(item.id)}>Restaurer</button></li>
+          ))}</ul>}
+        </div>}
       </details>
-      {archived && <span role="status">« {archived.name} » archivé. <button type="button" disabled={busy} onClick={undo}>Annuler</button></span>}
+      {archived && <span role="status">« {archived.name} » archivé. <button type="button" disabled={busy} onClick={() => restore(archived.id)}>Annuler</button></span>}
       {message && <span role="status">{message}</span>}
     </>
   )
